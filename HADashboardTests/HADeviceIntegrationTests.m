@@ -270,12 +270,18 @@
 @interface HAProximityWakeControllerTests : XCTestCase
 @property (nonatomic, strong) UIWindow *window;
 @property (nonatomic, strong) HAProximityWakeController *controller;
+@property (nonatomic) HADisplayMode originalDisplayMode;
+@property (nonatomic) BOOL originalOverlay;
 @end
 
 @implementation HAProximityWakeControllerTests
 
 - (void)setUp {
     [super setUp];
+    self.originalDisplayMode = [HADisplayPreferences mode];
+    self.originalOverlay = [HADisplayPreferences blackOverlay];
+    [HADisplayPreferences setMode:HADisplayModeLegacy];
+    [HADisplayPreferences setBlackOverlay:YES];
     self.window = [[UIWindow alloc] initWithFrame:CGRectMake(0, 0, 320, 480)];
     self.controller = [[HAProximityWakeController alloc] initWithWindow:self.window];
     [self.controller start];
@@ -285,6 +291,8 @@
     [self.controller stop];
     self.controller = nil;
     self.window = nil;
+    [HADisplayPreferences setMode:self.originalDisplayMode];
+    [HADisplayPreferences setBlackOverlay:self.originalOverlay];
     [super tearDown];
 }
 
@@ -309,6 +317,45 @@
 
     XCTAssertTrue(self.controller.sleeping);
     XCTAssertEqualWithAccuracy(self.controller.savedBrightness, 0.73, 0.001);
+}
+
+- (void)testClearOverlayStillAbsorbsTheFirstTouch {
+    [HADisplayPreferences setBlackOverlay:NO];
+    [[NSNotificationCenter defaultCenter]
+        postNotificationName:HAProximityWakeSleepNotification object:self];
+    XCTAssertTrue(self.controller.sleeping);
+    XCTAssertTrue(self.controller.sleepOverlay.userInteractionEnabled);
+    XCTAssertEqualObjects(self.controller.sleepOverlay.backgroundColor, [UIColor clearColor]);
+}
+
+- (void)testScheduledSleepAndRemoteWakeWithTouchDisabled {
+    // Use an empty week so this does not depend on execution time or time zone.
+    NSMutableArray *prior = [NSMutableArray array];
+    for (NSInteger day = 0; day < 7; day++) {
+        [prior addObject:[HADisplayPreferences rangesForWeekday:day]];
+        [HADisplayPreferences setRanges:@[] forWeekday:day];
+    }
+    HAAuthManager *auth = [HAAuthManager sharedManager];
+    BOOL oldWake = auth.proximityWakeEnabled;
+    BOOL oldKiosk = auth.isKioskMode;
+    [auth setKioskMode:YES];
+    [auth setProximityWakeEnabled:NO];
+    [HADisplayPreferences setMode:HADisplayModeSchedule];
+    [self.controller stop];
+    [self.controller start];
+    XCTAssertTrue([HADisplayPreferences needsController]);
+    XCTAssertTrue(self.controller.sleeping);
+    [[NSNotificationCenter defaultCenter] postNotificationName:HAWindowUserDidInteractNotification object:self];
+    XCTAssertTrue(self.controller.sleeping);
+    [[NSNotificationCenter defaultCenter] postNotificationName:HADisplayRemoteWakeNotification object:self];
+    XCTAssertFalse(self.controller.sleeping);
+    [[NSNotificationCenter defaultCenter] postNotificationName:HAProximityWakeSleepNotification object:self];
+    XCTAssertTrue(self.controller.sleeping);
+
+    [self.controller stop];
+    [auth setProximityWakeEnabled:oldWake];
+    [auth setKioskMode:oldKiosk];
+    for (NSInteger day = 0; day < 7; day++) [HADisplayPreferences setRanges:prior[day] forWeekday:day];
 }
 
 - (void)testRemoteSleepAddsTheTouchAbsorbingOverlay {

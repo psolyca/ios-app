@@ -1009,3 +1009,30 @@
 
 /* Collapsed mode button in the humidifier cell, shown when no mode is set. Also used as the mode-picker action-sheet title. */
 "cell.humidifier.mode_button" = "Mode";
+
+/* Kiosk display behavior */
+"settings.display.behavior" = "Display behavior";
+"settings.display.mode" = "Screen mode";
+"settings.display.mode_legacy" = "Standard (Wake on Touch)";
+"settings.display.mode_always" = "Always active";
+"settings.display.mode_schedule" = "Weekly schedule";
+"settings.display.mode_ha" = "Controlled by Home Assistant";
+"settings.display.mode_help" = "Kiosk Mode must be on. When dimmed, hold the screen for two seconds to wake it even if Wake on Touch is off.";
+"settings.display.levels" = "Brightness and dimming";
+"settings.display.active" = "Active brightness";
+"settings.display.idle" = "Idle brightness";
+"settings.display.delay" = "Time before dimming";
+"settings.display.seconds" = "%ld s";
+"settings.display.black" = "Black screen while dimmed";
+"settings.display.system" = "Use current system brightness";
+"settings.display.levels_help" = "The delay also sets how long a temporary wake lasts outside scheduled hours. Dimming does not put the iPad to sleep.";
+"settings.display.schedule_help" = "The screen stays active inside the listed times. Outside them it dims. Intervals use the iPad’s local time and can continue past midnight.";
+"settings.display.add_period" = "Add active interval";
+"settings.display.period" = "Active interval";
+"settings.display.period_help" = "Enter two different times (HH:MM). An end time earlier than the start continues into the next day. Use 24:00 to end at midnight.";
+"settings.display.start" = "Start (HH:MM)";
+"settings.display.end" = "End (HH:MM)";
+"settings.display.cancel" = "Cancel";
+"settings.display.delete" = "Delete";
+"settings.display.save" = "Save";
+"settings.display.invalid" = "Invalid interval";

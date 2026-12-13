@@ -192,7 +192,7 @@ NSString *const HARemoteCommandReloadNotification = @"HARemoteCommandReloadNotif
     else if (value > 1.0) value /= 100.0;
     value = fminf(fmaxf(value, 0.0f), 1.0f);
 
-    if ([self usesProximityWake]) {
+    if ([HADisplayPreferences needsController]) {
         [[NSNotificationCenter defaultCenter]
             postNotificationName:HAProximityWakeSetBrightnessNotification
                           object:self
@@ -206,12 +206,10 @@ NSString *const HARemoteCommandReloadNotification = @"HARemoteCommandReloadNotif
 }
 
 - (void)handleScreenOn {
-    if ([self usesProximityWake]) {
-        // This is deliberately the same signal as a physical touch. It lets
-        // HAProximityWakeController restore its own saved brightness, remove
-        // the black overlay, and restart the full idle interval.
-        [[NSNotificationCenter defaultCenter]
-            postNotificationName:HAWindowUserDidInteractNotification object:self];
+    if ([HADisplayPreferences needsController]) {
+        NSString *name = [HADisplayPreferences mode] == HADisplayModeLegacy
+            ? HAWindowUserDidInteractNotification : HADisplayRemoteWakeNotification;
+        [[NSNotificationCenter defaultCenter] postNotificationName:name object:self];
         HALogI(@"cmd", @"Wake-on-touch screen on requested");
         return;
     }
@@ -222,7 +220,7 @@ NSString *const HARemoteCommandReloadNotification = @"HARemoteCommandReloadNotif
 }
 
 - (void)handleScreenOff {
-    if ([self usesProximityWake]) {
+    if ([HADisplayPreferences needsController]) {
         [[NSNotificationCenter defaultCenter]
             postNotificationName:HAProximityWakeSleepNotification object:self];
         HALogI(@"cmd", @"Wake-on-touch screen off requested");
@@ -233,11 +231,6 @@ NSString *const HARemoteCommandReloadNotification = @"HARemoteCommandReloadNotif
     if (current > 0) self.savedBrightness = current;
     [UIScreen mainScreen].brightness = 0.0;
     HALogI(@"cmd", @"Screen off (saved brightness %.0f%%)", self.savedBrightness * 100);
-}
-
-- (BOOL)usesProximityWake {
-    HAAuthManager *auth = [HAAuthManager sharedManager];
-    return auth.isKioskMode && auth.proximityWakeEnabled;
 }
 
 - (void)handleSwitchDashboard:(NSDictionary *)data {

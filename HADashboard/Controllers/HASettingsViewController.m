@@ -19,7 +19,260 @@
 #import "HACameraRegistrationManager.h"
 #import "HARTSPCredentialManager.h"
 #import "HALovelaceParser.h"
+#import "HAProximityWakeController.h"
+#include <math.h>
 
+
+@interface HADisplaySettingsController : UITableViewController
+@end
+
+// Use local 24-hour times explicitly, independent of the iPad's time format.
+static NSString *HADisplayTimeString(NSInteger value) {
+    return [NSString stringWithFormat:@"%02ld:%02ld", (long)(value / 60), (long)(value % 60)];
+}
+
+static NSInteger HAParseDisplayTime(NSString *text, BOOL end) {
+    NSArray *parts = [[text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]] componentsSeparatedByString:@":"];
+    if (parts.count != 2 || [parts[0] length] < 1 || [parts[0] length] > 2 || [parts[1] length] != 2) return -1;
+    NSCharacterSet *invalid = [[NSCharacterSet characterSetWithCharactersInString:@"0123456789"] invertedSet];
+    for (NSString *part in parts) if ([part rangeOfCharacterFromSet:invalid].location != NSNotFound) return -1;
+    NSInteger hour = [parts[0] integerValue], minute = [parts[1] integerValue];
+    if (end && hour == 24 && minute == 0) return 1440;
+    return hour < 24 && minute < 60 ? hour * 60 + minute : -1;
+}
+
+@implementation HADisplaySettingsController
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.title = HALocalizedString(@"settings.display.behavior", @"Display behavior settings screen title.");
+    self.tableView.backgroundColor = [HATheme backgroundColor];
+    self.tableView.rowHeight = 50;
+}
+
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView {
+    return [HADisplayPreferences mode] == HADisplayModeSchedule ? 9 : 2;
+}
+
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
+    if (section < 2) return 4;
+    return [HADisplayPreferences rangesForWeekday:[self weekdayForSection:section]].count + 1;
+}
+
+// Monday through Sunday in the editor; NSCalendar numbers Sunday first.
+- (NSInteger)weekdayForSection:(NSInteger)section { return (section - 1) % 7; }
+
+- (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
+    if (section == 0) return HALocalizedString(@"settings.display.mode", @"Kiosk display mode header.");
+    if (section == 1) return HALocalizedString(@"settings.display.levels", @"Kiosk brightness and idle settings header.");
+    NSDateFormatter *formatter = [[NSDateFormatter alloc] init];
+    formatter.locale = [[NSLocale alloc] initWithLocaleIdentifier:[HAStrings activeLanguageCode]];
+    NSArray *days = formatter.standaloneWeekdaySymbols;
+    return days[[self weekdayForSection:section]];
+}
+
+- (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
+    if (section == 0) return HALocalizedString(@"settings.display.mode_help", @"Kiosk is required; touch and remote behavior.");
+    if (section == 1) return HALocalizedString(@"settings.display.levels_help", @"Delay also controls temporary wake.");
+    if (section == 2) return HALocalizedString(@"settings.display.schedule_help", @"Schedule times are local and can cross midnight.");
+    return nil;
+}
+
+- (NSArray<NSString *> *)modeLabels {
+    return @[HALocalizedString(@"settings.display.mode_legacy", @"Keep standard Wake on Touch behavior."),
+             HALocalizedString(@"settings.display.mode_always", @"Keep the screen active."),
+             HALocalizedString(@"settings.display.mode_schedule", @"Use weekly schedule."),
+             HALocalizedString(@"settings.display.mode_ha", @"Use Home Assistant screen commands.")];
+}
+
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+    UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleValue1 reuseIdentifier:nil];
+    cell.backgroundColor = [HATheme controlBackgroundColor];
+    cell.textLabel.textColor = [HATheme primaryTextColor];
+    cell.detailTextLabel.textColor = [HATheme secondaryTextColor];
+    if (indexPath.section == 0) {
+        cell.textLabel.text = [self modeLabels][indexPath.row];
+        cell.accessoryType = [HADisplayPreferences mode] == indexPath.row ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryNone;
+    } else if (indexPath.section == 1) {
+        if (indexPath.row == 0) {
+            cell.textLabel.text = HALocalizedString(@"settings.display.active", @"Active brightness label.");
+            NSNumber *brightness = [HADisplayPreferences activeBrightness];
+            cell.detailTextLabel.text = brightness ? [NSString stringWithFormat:@"%.0f%%", brightness.doubleValue * 100]
+                : HALocalizedString(@"settings.display.system", @"Use existing system brightness.");
+        } else if (indexPath.row == 1) {
+            cell.textLabel.text = HALocalizedString(@"settings.display.idle", @"Idle brightness label.");
+            cell.detailTextLabel.text = [NSString stringWithFormat:@"%.0f%%", [HADisplayPreferences idleBrightness] * 100];
+        } else if (indexPath.row == 2) {
+            cell.textLabel.text = HALocalizedString(@"settings.display.delay", @"Time before dimming label.");
+            cell.detailTextLabel.text = [NSString stringWithFormat:HALocalizedString(@"settings.display.seconds", @"Seconds format."), (long)[HADisplayPreferences idleDelay]];
+        } else {
+            cell.textLabel.text = HALocalizedString(@"settings.display.black", @"Black overlay switch label.");
+            UISwitch *toggle = [[UISwitch alloc] initWithFrame:CGRectZero];
+            toggle.on = [HADisplayPreferences blackOverlay];
+            toggle.onTintColor = [HATheme switchTintColor];
+            toggle.accessibilityLabel = cell.textLabel.text;
+            [toggle addTarget:self action:@selector(blackChanged:) forControlEvents:UIControlEventValueChanged];
+            cell.accessoryView = toggle;
+            cell.selectionStyle = UITableViewCellSelectionStyleNone;
+            return cell;
+        }
+        cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+    } else {
+        NSArray *ranges = [HADisplayPreferences rangesForWeekday:[self weekdayForSection:indexPath.section]];
+        if (indexPath.row < ranges.count) {
+            NSArray<NSNumber *> *range = ranges[indexPath.row];
+            cell.textLabel.text = [NSString stringWithFormat:@"%@ – %@", HADisplayTimeString(range[0].integerValue), HADisplayTimeString(range[1].integerValue)];
+            cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+        } else {
+            cell.textLabel.text = HALocalizedString(@"settings.display.add_period", @"Add an active time interval.");
+            cell.textLabel.textColor = [HATheme accentColor];
+        }
+    }
+    return cell;
+}
+
+- (void)blackChanged:(UISwitch *)toggle { [HADisplayPreferences setBlackOverlay:toggle.isOn]; }
+
+- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
+    [tableView deselectRowAtIndexPath:indexPath animated:YES];
+    if (indexPath.section == 0) {
+        [HADisplayPreferences setMode:(HADisplayMode)indexPath.row];
+        [tableView reloadData];
+    } else if (indexPath.section == 1) {
+        if (indexPath.row < 3) [self editLevel:indexPath.row];
+    } else {
+        [self editIntervalForWeekday:[self weekdayForSection:indexPath.section] index:indexPath.row];
+    }
+}
+
+- (void)editLevel:(NSInteger)row {
+    // Use a normal settings screen, not a custom view injected into UIAlertController.
+    UIViewController *editor = [[UIViewController alloc] init];
+    editor.title = @[HALocalizedString(@"settings.display.active", @"Active brightness label."),
+                     HALocalizedString(@"settings.display.idle", @"Idle brightness label."),
+                     HALocalizedString(@"settings.display.delay", @"Time before dimming label.")][row];
+    editor.view.backgroundColor = [HATheme backgroundColor];
+    UILabel *value = [[UILabel alloc] initWithFrame:CGRectZero];
+    value.textAlignment = NSTextAlignmentCenter;
+    value.textColor = [HATheme primaryTextColor];
+    UISlider *slider = [[UISlider alloc] initWithFrame:CGRectZero];
+    slider.minimumTrackTintColor = [HATheme accentColor];
+    slider.accessibilityLabel = editor.title;
+    slider.minimumValue = row == 0 ? 10 : (row == 1 ? 0 : 10);
+    slider.maximumValue = row == 0 ? 100 : (row == 1 ? 20 : 600);
+    NSNumber *active = [HADisplayPreferences activeBrightness];
+    slider.value = row == 0 ? (active ? active.floatValue : [UIScreen mainScreen].brightness) * 100
+                            : (row == 1 ? [HADisplayPreferences idleBrightness] * 100 : [HADisplayPreferences idleDelay]);
+    slider.tag = row;
+    [slider addTarget:self action:@selector(levelChanged:) forControlEvents:UIControlEventValueChanged];
+    [slider addTarget:self action:@selector(commitLevel:) forControlEvents:(UIControlEventTouchUpInside | UIControlEventTouchUpOutside | UIControlEventTouchCancel)];
+    value.tag = 100;
+    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[value, slider]];
+    stack.axis = UILayoutConstraintAxisVertical;
+    stack.spacing = 20;
+    stack.translatesAutoresizingMaskIntoConstraints = NO;
+    [editor.view addSubview:stack];
+    [NSLayoutConstraint activateConstraints:@[
+        [stack.centerXAnchor constraintEqualToAnchor:editor.view.centerXAnchor],
+        [stack.centerYAnchor constraintEqualToAnchor:editor.view.centerYAnchor],
+        [stack.widthAnchor constraintEqualToAnchor:editor.view.widthAnchor multiplier:0.72],
+    ]];
+    if (row == 0) {
+        UIButton *system = [UIButton buttonWithType:UIButtonTypeSystem];
+        [system setTitle:HALocalizedString(@"settings.display.system", @"Use existing system brightness.") forState:UIControlStateNormal];
+        [system addTarget:self action:@selector(useSystemBrightness) forControlEvents:UIControlEventTouchUpInside];
+        [stack addArrangedSubview:system];
+    }
+    [self.navigationController pushViewController:editor animated:YES];
+    [self setLevelLabel:value slider:slider];
+}
+
+- (NSInteger)normalizedLevel:(UISlider *)slider {
+    return slider.tag == 2 ? lround(slider.value / 5.0) * 5 : lround(slider.value);
+}
+
+- (void)setLevelLabel:(UILabel *)label slider:(UISlider *)slider {
+    NSInteger level = [self normalizedLevel:slider];
+    label.text = slider.tag == 2
+        ? [NSString stringWithFormat:HALocalizedString(@"settings.display.seconds", @"Seconds format."), (long)level]
+        : [NSString stringWithFormat:@"%ld%%", (long)level];
+    slider.accessibilityValue = label.text;
+}
+
+- (void)levelChanged:(UISlider *)slider {
+    [self setLevelLabel:(UILabel *)[self.navigationController.topViewController.view viewWithTag:100] slider:slider];
+    [self commitLevel:slider]; // Also saves VoiceOver and keyboard adjustments.
+}
+
+- (void)commitLevel:(UISlider *)slider {
+    NSInteger level = [self normalizedLevel:slider];
+    if (slider.tag == 0) [HADisplayPreferences setActiveBrightness:@(level / 100.0)];
+    else if (slider.tag == 1) [HADisplayPreferences setIdleBrightness:level / 100.0];
+    else [HADisplayPreferences setIdleDelay:level];
+    [self.tableView reloadData];
+}
+
+- (void)useSystemBrightness {
+    [HADisplayPreferences setActiveBrightness:nil];
+    [self.tableView reloadData];
+    [self.navigationController popViewControllerAnimated:YES];
+}
+
+- (void)editIntervalForWeekday:(NSInteger)weekday index:(NSInteger)index {
+    NSMutableArray<NSArray<NSNumber *> *> *ranges = [[HADisplayPreferences rangesForWeekday:weekday] mutableCopy];
+    BOOL editing = index < ranges.count;
+    NSArray<NSNumber *> *old = editing ? ranges[index] : nil;
+    UIAlertController *editor = [UIAlertController alertControllerWithTitle:HALocalizedString(@"settings.display.period", @"Time interval editor title.")
+        message:HALocalizedString(@"settings.display.period_help", @"Time interval format hint.")
+        preferredStyle:UIAlertControllerStyleAlert];
+    [editor addTextFieldWithConfigurationHandler:^(UITextField *field) {
+        field.placeholder = HALocalizedString(@"settings.display.start", @"Start time field.");
+        field.text = old ? HADisplayTimeString(old[0].integerValue) : nil;
+        field.keyboardType = UIKeyboardTypeNumbersAndPunctuation;
+        field.accessibilityLabel = field.placeholder;
+    }];
+    [editor addTextFieldWithConfigurationHandler:^(UITextField *field) {
+        field.placeholder = HALocalizedString(@"settings.display.end", @"End time field.");
+        field.text = old ? HADisplayTimeString(old[1].integerValue) : nil;
+        field.keyboardType = UIKeyboardTypeNumbersAndPunctuation;
+        field.accessibilityLabel = field.placeholder;
+    }];
+    [editor addAction:[UIAlertAction actionWithTitle:HALocalizedString(@"settings.display.cancel", @"Cancel interval edit.") style:UIAlertActionStyleCancel handler:nil]];
+    if (editing) {
+        [editor addAction:[UIAlertAction actionWithTitle:HALocalizedString(@"settings.display.delete", @"Delete a saved interval.") style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
+            [ranges removeObjectAtIndex:index];
+            [HADisplayPreferences setRanges:ranges forWeekday:weekday];
+            [self.tableView reloadData];
+        }]];
+    }
+    __weak UIAlertController *weakEditor = editor;
+    [editor addAction:[UIAlertAction actionWithTitle:HALocalizedString(@"settings.display.save", @"Save interval.") style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        NSArray<UITextField *> *fields = weakEditor.textFields;
+        NSInteger start = HAParseDisplayTime(fields.firstObject.text, NO);
+        NSInteger end = HAParseDisplayTime(fields.lastObject.text, YES);
+        if (start < 0 || end < 0 || start == end) {
+            UIAlertController *error = [UIAlertController alertControllerWithTitle:HALocalizedString(@"settings.display.invalid", @"Invalid interval.")
+                message:HALocalizedString(@"settings.display.period_help", @"Time interval format hint.") preferredStyle:UIAlertControllerStyleAlert];
+            [error addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+            // Wait for the editing alert to finish dismissal before showing the error.
+            id<UIViewControllerTransitionCoordinator> transition = weakEditor.transitionCoordinator;
+            void (^showError)(void) = ^{ [self presentViewController:error animated:YES completion:nil]; };
+            if (![transition animateAlongsideTransition:nil completion:^(__unused id<UIViewControllerTransitionCoordinatorContext> ctx) { showError(); }]) {
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)), dispatch_get_main_queue(), showError);
+            }
+            return;
+        }
+        if (editing) ranges[index] = @[@(start), @(end)];
+        else [ranges addObject:@[@(start), @(end)]];
+        [ranges sortUsingComparator:^NSComparisonResult(NSArray<NSNumber *> *a, NSArray<NSNumber *> *b) {
+            return [a[0] compare:b[0]];
+        }];
+        [HADisplayPreferences setRanges:ranges forWeekday:weekday];
+        [self.tableView reloadData];
+    }]];
+    [self presentViewController:editor animated:YES completion:nil];
+}
+@end
 
 // NSUserDefaults keys for device integration
 static NSString *const kDeviceNameOverride    = @"ha_device_name_override";
@@ -34,6 +287,7 @@ static NSString *const kDeviceNameOverride    = @"ha_device_name_override";
 @property (nonatomic, strong) UILabel *connectionSectionHeader;
 @property (nonatomic, strong) UILabel *appearanceSectionHeader;
 @property (nonatomic, strong) UILabel *displaySectionHeader;
+@property (nonatomic, strong) UIButton *displayBehaviorButton;
 @property (nonatomic, strong) UILabel *aboutSectionHeader;
 
 // Theme
@@ -370,6 +624,15 @@ static NSString *const kDeviceNameOverride    = @"ha_device_name_override";
     self.proximityWakeSection.alpha = kioskOn ? 1.0 : 0.4;
     self.proximityWakeSwitch = proxWakeSw;
     [container addSubview:self.proximityWakeSection];
+    self.displayBehaviorButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    [self.displayBehaviorButton setTitle:HALocalizedString(@"settings.display.behavior", @"Display behavior settings screen title.") forState:UIControlStateNormal];
+    self.displayBehaviorButton.backgroundColor = [HATheme controlBackgroundColor];
+    self.displayBehaviorButton.layer.cornerRadius = 10;
+    self.displayBehaviorButton.enabled = kioskOn;
+    self.displayBehaviorButton.alpha = kioskOn ? 1 : 0.4;
+    [self.displayBehaviorButton addTarget:self action:@selector(openDisplayBehavior) forControlEvents:UIControlEventTouchUpInside];
+    [container addSubview:self.displayBehaviorButton];
+
 
     // Demo mode
     UISwitch *demoSw = nil;
@@ -526,6 +789,7 @@ static NSString *const kDeviceNameOverride    = @"ha_device_name_override";
         @"dispHdr":   self.displaySectionHeader,
         @"kiosk":     self.kioskSection,
         @"proxWake":  self.proximityWakeSection,
+        @"displayBehavior": self.displayBehaviorButton,
         @"demo":      self.demoSection,
         @"autoReload":self.autoReloadSection,
         @"camMute":   self.cameraMuteSection,
@@ -543,7 +807,7 @@ static NSString *const kDeviceNameOverride    = @"ha_device_name_override";
     NSDictionary *metrics = @{@"p": @16, @"sh": @32, @"hg": @10, @"fh": @44};
 
     [container addConstraints:[NSLayoutConstraint constraintsWithVisualFormat:
-        @"V:|[connHdr]-hg-[connRow]-sh-[appHdr]-hg-[themeStack]-sh-[langHdr]-hg-[langSec]-sh-[dispHdr]-hg-[kiosk]-p-[proxWake]-p-[demo]-p-[autoReload]-p-[camMute]-p-[unsupCards]-p-[liveStream]-p-[clrCache(fh)]-sh-[intHdr]-hg-[intSec]-sh-[aboutHdr]-hg-[about]-sh-[devHdr]-hg-[dev]-sh-[logout(fh)]|"
+        @"V:|[connHdr]-hg-[connRow]-sh-[appHdr]-hg-[themeStack]-sh-[langHdr]-hg-[langSec]-sh-[dispHdr]-hg-[kiosk]-p-[proxWake]-p-[displayBehavior(fh)]-p-[demo]-p-[autoReload]-p-[camMute]-p-[unsupCards]-p-[liveStream]-p-[clrCache(fh)]-sh-[intHdr]-hg-[intSec]-sh-[aboutHdr]-hg-[about]-sh-[devHdr]-hg-[dev]-sh-[logout(fh)]|"
         options:0 metrics:metrics views:views]];
 
     for (NSString *name in views) {
@@ -1397,10 +1661,17 @@ static NSString *const kDeviceNameOverride    = @"ha_device_name_override";
 
 #pragma mark - Toggle Actions
 
+- (void)openDisplayBehavior {
+    HADisplaySettingsController *controller = [[HADisplaySettingsController alloc] initWithStyle:UITableViewStyleGrouped];
+    [self.navigationController pushViewController:controller animated:YES];
+}
+
 - (void)kioskSwitchToggled:(UISwitch *)sender {
     [[HAAuthManager sharedManager] setKioskMode:sender.isOn];
     // Enable/disable the dependent wake-on-touch sub-setting
     self.proximityWakeSwitch.enabled = sender.isOn;
+    self.displayBehaviorButton.enabled = sender.isOn;
+    self.displayBehaviorButton.alpha = sender.isOn ? 1 : 0.4;
     [UIView animateWithDuration:0.2 animations:^{
         self.proximityWakeSection.alpha = sender.isOn ? 1.0 : 0.4;
     }];

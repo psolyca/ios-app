@@ -981,3 +981,30 @@
 "accessibility.media_player.unmute" = "Rétablir le son";
 "accessibility.media_player.shuffle" = "Lecture aléatoire";
 "accessibility.media_player.repeat" = "Répéter";
+
+/* Comportement de l’écran en mode kiosque */
+"settings.display.behavior" = "Comportement de l’écran";
+"settings.display.mode" = "Mode de l’écran";
+"settings.display.mode_legacy" = "Standard (réveil au toucher)";
+"settings.display.mode_always" = "Toujours actif";
+"settings.display.mode_schedule" = "Planning hebdomadaire";
+"settings.display.mode_ha" = "Piloté par Home Assistant";
+"settings.display.mode_help" = "Le mode kiosque doit être activé. Quand l’écran est assombri, maintenez le doigt deux secondes pour le réveiller, même si le réveil au toucher est désactivé.";
+"settings.display.levels" = "Luminosité et atténuation";
+"settings.display.active" = "Luminosité active";
+"settings.display.idle" = "Luminosité au repos";
+"settings.display.delay" = "Délai avant atténuation";
+"settings.display.seconds" = "%ld s";
+"settings.display.black" = "Écran noir au repos";
+"settings.display.system" = "Utiliser la luminosité système";
+"settings.display.levels_help" = "Ce délai limite aussi le réveil temporaire hors planning. L’atténuation ne met pas l’iPad en veille.";
+"settings.display.schedule_help" = "L’écran reste actif pendant les plages indiquées. En dehors de ces plages, il s’assombrit. Les horaires sont ceux de l’iPad et peuvent passer minuit.";
+"settings.display.add_period" = "Ajouter une plage active";
+"settings.display.period" = "Plage active";
+"settings.display.period_help" = "Saisissez deux heures différentes (HH:MM). Une fin antérieure au début se prolonge le lendemain. Pour une fin à minuit, saisissez 24:00.";
+"settings.display.start" = "Début (HH:MM)";
+"settings.display.end" = "Fin (HH:MM)";
+"settings.display.cancel" = "Annuler";
+"settings.display.delete" = "Supprimer";
+"settings.display.save" = "Enregistrer";
+"settings.display.invalid" = "Plage horaire non valide";

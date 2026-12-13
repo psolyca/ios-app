@@ -1,169 +1,285 @@
 #import "HAProximityWakeController.h"
+#import "HADisplaySchedule.h"
+#import "HAAuthManager.h"
+#include <math.h>
 
 NSString *const HAWindowUserDidInteractNotification = @"HAWindowUserDidInteractNotification";
 NSString *const HAProximityWakeSetBrightnessNotification = @"HAProximityWakeSetBrightnessNotification";
 NSString *const HAProximityWakeSleepNotification = @"HAProximityWakeSleepNotification";
+NSString *const HADisplayRemoteWakeNotification = @"HADisplayRemoteWakeNotification";
 
-/// Seconds of inactivity before the screen dims.
-static const NSTimeInterval kDimDelay = 60.0;
-/// Duration of the dim-to-black animation.
-static const NSTimeInterval kDimDuration = 4.0;
-/// Duration of the wake (overlay fade-out) animation.
+static NSString *const kMode = @"HADisplay.mode";
+static NSString *const kActive = @"HADisplay.active";
+static NSString *const kIdle = @"HADisplay.idle";
+static NSString *const kDelay = @"HADisplay.delay";
+static NSString *const kBlack = @"HADisplay.black";
+static const NSTimeInterval kDimDuration = 4;
 static const NSTimeInterval kWakeDuration = 0.35;
 
+@implementation HADisplayPreferences
+
++ (NSUserDefaults *)defaults { return [NSUserDefaults standardUserDefaults]; }
+
++ (HADisplayMode)mode {
+    NSInteger value = [[self defaults] integerForKey:kMode];
+    return value >= HADisplayModeLegacy && value <= HADisplayModeHomeAssistant ? (HADisplayMode)value : HADisplayModeLegacy;
+}
+
++ (void)setMode:(HADisplayMode)mode { [[self defaults] setInteger:mode forKey:kMode]; }
+
++ (BOOL)needsController {
+    HAAuthManager *auth = [HAAuthManager sharedManager];
+    return auth.isKioskMode && (auth.proximityWakeEnabled || [self mode] != HADisplayModeLegacy);
+}
+
++ (NSNumber *)activeBrightness {
+    id value = [[self defaults] objectForKey:kActive];
+    return [value isKindOfClass:[NSNumber class]] ? @(fmin(1.0, fmax(0.1, [value doubleValue]))) : nil;
+}
++ (void)setActiveBrightness:(NSNumber *)value {
+    if (value) [[self defaults] setObject:value forKey:kActive];
+    else [[self defaults] removeObjectForKey:kActive];
+}
++ (CGFloat)idleBrightness { return fmin(0.2, fmax(0.0, [[self defaults] doubleForKey:kIdle])); }
++ (void)setIdleBrightness:(CGFloat)value { [[self defaults] setDouble:value forKey:kIdle]; }
++ (NSTimeInterval)idleDelay {
+    NSInteger value = [[self defaults] integerForKey:kDelay];
+    return value > 0 ? MIN(600, MAX(10, value)) : 60;
+}
++ (void)setIdleDelay:(NSTimeInterval)value { [[self defaults] setInteger:(NSInteger)value forKey:kDelay]; }
++ (BOOL)blackOverlay { return ![[self defaults] objectForKey:kBlack] || [[self defaults] boolForKey:kBlack]; }
++ (void)setBlackOverlay:(BOOL)enabled { [[self defaults] setBool:enabled forKey:kBlack]; }
+
++ (NSString *)keyForWeekday:(NSInteger)weekday { return [NSString stringWithFormat:@"HADisplay.day.%ld", (long)weekday]; }
++ (NSArray<NSArray<NSNumber *> *> *)rangesForWeekday:(NSInteger)weekday {
+    NSMutableArray *ranges = [NSMutableArray array];
+    for (id range in [[self defaults] arrayForKey:[self keyForWeekday:weekday]]) {
+        if (![range isKindOfClass:[NSArray class]] || [range count] != 2) continue;
+        if (![range[0] isKindOfClass:[NSNumber class]] || ![range[1] isKindOfClass:[NSNumber class]]) continue;
+        NSInteger start = [range[0] integerValue], end = [range[1] integerValue];
+        if (start >= 0 && start < 1440 && end >= 0 && end <= 1440 && start != end) [ranges addObject:range];
+    }
+    return ranges;
+}
++ (void)setRanges:(NSArray<NSArray<NSNumber *> *> *)ranges forWeekday:(NSInteger)weekday {
+    [[self defaults] setObject:ranges forKey:[self keyForWeekday:weekday]];
+}
+@end
+
 @interface HAProximityWakeController ()
-@property (nonatomic, weak)   UIWindow *window;
-@property (nonatomic, strong) NSTimer  *idleTimer;
-@property (nonatomic, strong) UIView   *sleepOverlay;
-@property (nonatomic, assign) CGFloat   savedBrightness;
-@property (nonatomic, assign) BOOL      sleeping;
+@property (nonatomic, weak) UIWindow *window;
+@property (nonatomic, strong) NSTimer *idleTimer;
+@property (nonatomic, strong) NSTimer *scheduleTimer;
+@property (nonatomic, strong) UIView *sleepOverlay;
+@property (nonatomic, assign) CGFloat savedBrightness;
+@property (nonatomic, strong) NSNumber *remoteBrightness;
+@property (nonatomic, assign) BOOL sleeping;
+@property (nonatomic, assign) BOOL started;
+@property (nonatomic, assign) BOOL foreground;
+@property (nonatomic, assign) BOOL scheduleKnown;
+@property (nonatomic, assign) BOOL scheduleActive;
+@property (nonatomic, assign) BOOL manuallySleeping;
+@property (nonatomic, strong) NSDate *temporaryWakeUntil;
 @end
 
 @implementation HAProximityWakeController
 
 - (instancetype)initWithWindow:(UIWindow *)window {
     self = [super init];
-    if (self) {
-        _window = window;
-    }
+    if (self) _window = window;
     return self;
 }
 
-#pragma mark - Public
-
 - (void)start {
-    [self scheduleIdleTimer];
+    if (self.started) return;
+    self.started = YES;
+    self.foreground = YES;
     NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
-    [nc addObserver:self selector:@selector(userDidInteract)
-               name:HAWindowUserDidInteractNotification object:nil];
-    [nc addObserver:self selector:@selector(remoteBrightnessRequested:)
-               name:HAProximityWakeSetBrightnessNotification object:nil];
-    [nc addObserver:self selector:@selector(remoteSleepRequested)
-               name:HAProximityWakeSleepNotification object:nil];
-    [nc addObserver:self selector:@selector(appWillResignActive)
-               name:UIApplicationWillResignActiveNotification object:nil];
-    [nc addObserver:self selector:@selector(appDidBecomeActive)
-               name:UIApplicationDidBecomeActiveNotification object:nil];
+    [nc addObserver:self selector:@selector(userDidInteract:) name:HAWindowUserDidInteractNotification object:nil];
+    [nc addObserver:self selector:@selector(remoteWakeRequested:) name:HADisplayRemoteWakeNotification object:nil];
+    [nc addObserver:self selector:@selector(remoteBrightnessRequested:) name:HAProximityWakeSetBrightnessNotification object:nil];
+    [nc addObserver:self selector:@selector(remoteSleepRequested:) name:HAProximityWakeSleepNotification object:nil];
+    [nc addObserver:self selector:@selector(appWillResignActive:) name:UIApplicationWillResignActiveNotification object:nil];
+    [nc addObserver:self selector:@selector(appDidBecomeActive:) name:UIApplicationDidBecomeActiveNotification object:nil];
+    [nc addObserver:self selector:@selector(clockChanged:) name:UIApplicationSignificantTimeChangeNotification object:nil];
+    [nc addObserver:self selector:@selector(clockChanged:) name:NSSystemTimeZoneDidChangeNotification object:nil];
+    [self applyMode];
 }
 
 - (void)stop {
     [[NSNotificationCenter defaultCenter] removeObserver:self];
-    [self.idleTimer invalidate];
-    self.idleTimer = nil;
+    self.started = NO;
+    self.foreground = NO;
+    [self invalidateTimers];
     [self wakeImmediately];
 }
 
-#pragma mark - Idle timer
+- (void)invalidateTimers {
+    [self.idleTimer invalidate];
+    self.idleTimer = nil;
+    [self.scheduleTimer invalidate];
+    self.scheduleTimer = nil;
+}
+
+- (void)applyMode {
+    if (!self.foreground) return;
+    NSNumber *brightness = self.remoteBrightness ?: [HADisplayPreferences activeBrightness];
+    if (!self.sleeping && brightness) [UIScreen mainScreen].brightness = brightness.doubleValue;
+    if ([HADisplayPreferences mode] == HADisplayModeSchedule) [self evaluateSchedule];
+    else if (self.manuallySleeping) [self sleepAnimated:NO];
+    else if ([HADisplayPreferences mode] == HADisplayModeLegacy) [self scheduleIdleTimer];
+}
 
 - (void)scheduleIdleTimer {
     [self.idleTimer invalidate];
-    self.idleTimer = [NSTimer scheduledTimerWithTimeInterval:kDimDelay
-                                                      target:self
-                                                    selector:@selector(idleTimerFired)
-                                                    userInfo:nil
-                                                     repeats:NO];
+    self.idleTimer = [NSTimer timerWithTimeInterval:[HADisplayPreferences idleDelay]
+                                           target:self selector:@selector(idleTimerFired:) userInfo:nil repeats:NO];
+    [[NSRunLoop mainRunLoop] addTimer:self.idleTimer forMode:NSRunLoopCommonModes];
 }
 
-- (void)idleTimerFired {
+- (void)idleTimerFired:(NSTimer *)timer {
     self.idleTimer = nil;
     [self dim];
 }
 
-#pragma mark - Touch handling
+- (void)scheduleTimerFired:(NSTimer *)timer {
+    self.scheduleTimer = nil;
+    [self evaluateSchedule];
+}
 
-- (void)userDidInteract {
-    if (self.sleeping) {
+- (void)evaluateSchedule {
+    if (!self.foreground) return;
+    [self.scheduleTimer invalidate];
+    NSDate *now = [NSDate date];
+    NSCalendar *calendar = [[NSCalendar alloc] initWithCalendarIdentifier:NSCalendarIdentifierGregorian];
+    calendar.timeZone = [NSTimeZone localTimeZone];
+    NSDateComponents *wall = [calendar components:(NSCalendarUnitWeekday | NSCalendarUnitHour |
+                                                      NSCalendarUnitMinute | NSCalendarUnitSecond) fromDate:now];
+    BOOL active = NO;
+    int today = (int)wall.weekday - 1, minute = (int)(wall.hour * 60 + wall.minute);
+    for (int day = 0; day < 7 && !active; day++) {
+        for (NSArray<NSNumber *> *range in [HADisplayPreferences rangesForWeekday:day]) {
+            if (HADisplayRangeContains(day, range[0].intValue, range[1].intValue, today, minute)) {
+                active = YES;
+                break;
+            }
+        }
+    }
+
+    if (self.scheduleKnown && self.scheduleActive != active) {
+        self.manuallySleeping = NO;
+        // Entering an active interval makes an earlier temporary wake redundant.
+        if (active) self.temporaryWakeUntil = nil;
+    }
+    self.scheduleKnown = YES;
+    self.scheduleActive = active;
+    NSTimeInterval remaining = self.temporaryWakeUntil ? [self.temporaryWakeUntil timeIntervalSinceDate:now] : 0;
+    if (remaining <= 0) self.temporaryWakeUntil = nil;
+    if (!self.manuallySleeping && (active || remaining > 0)) [self wake];
+    else [self sleepAnimated:NO];
+
+    // Re-evaluate the current wall clock rather than assuming every day has 24 hours.
+    NSTimeInterval nextCheck = 60 - wall.second;
+    if (remaining > 0) nextCheck = MIN(nextCheck, remaining);
+    self.scheduleTimer = [NSTimer timerWithTimeInterval:MAX(0.1, nextCheck)
+                                                target:self selector:@selector(scheduleTimerFired:) userInfo:nil repeats:NO];
+    [[NSRunLoop mainRunLoop] addTimer:self.scheduleTimer forMode:NSRunLoopCommonModes];
+}
+
+- (void)userDidInteract:(NSNotification *)note {
+    if (!self.foreground) return;
+    HADisplayMode mode = [HADisplayPreferences mode];
+    if (mode == HADisplayModeLegacy) {
+        if (self.sleeping) [self wake];
+        else [self scheduleIdleTimer];
+    } else if ([HAAuthManager sharedManager].proximityWakeEnabled) {
+        if (self.sleeping || self.temporaryWakeUntil) [self requestWake];
+    }
+}
+
+- (void)holdToWake:(UILongPressGestureRecognizer *)gesture {
+    if (gesture.state == UIGestureRecognizerStateBegan) [self requestWake];
+}
+
+- (void)remoteWakeRequested:(NSNotification *)note {
+    [self requestWake];
+}
+
+- (void)requestWake {
+    self.manuallySleeping = NO;
+    if ([HADisplayPreferences mode] == HADisplayModeSchedule) {
+        if (!self.scheduleActive) self.temporaryWakeUntil = [NSDate dateWithTimeIntervalSinceNow:[HADisplayPreferences idleDelay]];
+        [self evaluateSchedule];
+    } else if (self.foreground) {
         [self wake];
-    } else {
-        [self scheduleIdleTimer];
     }
 }
 
 - (void)remoteBrightnessRequested:(NSNotification *)notification {
     NSNumber *brightness = notification.userInfo[@"brightness"];
     if (![brightness isKindOfClass:[NSNumber class]]) return;
-
-    CGFloat value = fminf(fmaxf(brightness.floatValue, 0.0), 1.0);
-    if (self.sleeping) {
-        // Keep the panel visually asleep, but make the next wake use the new
-        // level rather than restoring the stale brightness from before sleep.
-        self.savedBrightness = value;
-    } else {
-        [UIScreen mainScreen].brightness = value;
-    }
+    CGFloat value = fmin(fmax(brightness.doubleValue, 0), 1);
+    self.remoteBrightness = @(value);
+    if (self.sleeping) self.savedBrightness = value;
+    else if (self.foreground) [UIScreen mainScreen].brightness = value;
 }
 
-- (void)remoteSleepRequested {
-    if (self.sleeping) return;
+- (void)remoteSleepRequested:(NSNotification *)note {
+    self.temporaryWakeUntil = nil;
+    self.manuallySleeping = [HADisplayPreferences mode] != HADisplayModeLegacy;
+    if ([HADisplayPreferences mode] == HADisplayModeSchedule) [self evaluateSchedule];
+    else if (self.foreground) [self sleepAnimated:NO];
+}
 
-    UIWindow *window = self.window;
-    if (!window) return;
+- (void)dim { [self sleepAnimated:YES]; }
 
+- (void)sleepAnimated:(BOOL)animated {
+    if (self.sleeping || !self.window) return;
     [self.idleTimer invalidate];
     self.idleTimer = nil;
     self.sleeping = YES;
     self.savedBrightness = [UIScreen mainScreen].brightness;
 
-    UIView *overlay = [[UIView alloc] initWithFrame:window.bounds];
-    overlay.backgroundColor = [UIColor blackColor];
-    overlay.alpha = 1.0;
+    UIView *overlay = [[UIView alloc] initWithFrame:self.window.bounds];
+    overlay.backgroundColor = [HADisplayPreferences blackOverlay] ? [UIColor blackColor] : [UIColor clearColor];
+    overlay.alpha = animated ? 0 : 1;
     overlay.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    // The transparent variant still absorbs the first touch, preventing accidental actions.
     overlay.userInteractionEnabled = YES;
+    UILongPressGestureRecognizer *hold = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(holdToWake:)];
+    hold.minimumPressDuration = 2;
+    [overlay addGestureRecognizer:hold];
     self.sleepOverlay = overlay;
-    [window addSubview:overlay];
-    [UIScreen mainScreen].brightness = 0.0;
-}
+    [self.window addSubview:overlay];
 
-#pragma mark - Dim / wake
-
-- (void)dim {
-    if (self.sleeping) return;
-
-    UIWindow *window = self.window;
-    if (!window) return;
-
-    self.sleeping = YES;
-    self.savedBrightness = [UIScreen mainScreen].brightness;
-
-    UIView *overlay = [[UIView alloc] initWithFrame:window.bounds];
-    overlay.backgroundColor = [UIColor blackColor];
-    overlay.alpha = 0.0;
-    overlay.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-    // userInteractionEnabled YES so it absorbs touches (sendEvent: still fires for wake)
-    overlay.userInteractionEnabled = YES;
-    self.sleepOverlay = overlay;
-    [window addSubview:overlay];
-
-    [UIView animateWithDuration:kDimDuration delay:0
-                        options:UIViewAnimationOptionCurveEaseIn
-                     animations:^{
-        overlay.alpha = 1.0;
-        [UIScreen mainScreen].brightness = 0.0;
-    } completion:nil];
+    void (^changes)(void) = ^{
+        overlay.alpha = 1;
+        [UIScreen mainScreen].brightness = [HADisplayPreferences idleBrightness];
+    };
+    if (animated) [UIView animateWithDuration:kDimDuration delay:0 options:UIViewAnimationOptionCurveEaseIn animations:changes completion:nil];
+    else changes();
 }
 
 - (void)wake {
-    if (!self.sleeping) return;
+    if (!self.sleeping) {
+        if ([HADisplayPreferences mode] == HADisplayModeLegacy) [self scheduleIdleTimer];
+        return;
+    }
     self.sleeping = NO;
-
-    // Restore brightness immediately so the first thing the user sees is the
-    // screen coming back on, not a black frame while the overlay fades.
     [UIScreen mainScreen].brightness = self.savedBrightness;
-
     UIView *overlay = self.sleepOverlay;
     self.sleepOverlay = nil;
-
-    [overlay.layer removeAllAnimations]; // cancel any in-progress dim
+    [overlay.layer removeAllAnimations];
+    // Keep an outgoing overlay from swallowing the next deliberate tap.
+    overlay.userInteractionEnabled = NO;
     [UIView animateWithDuration:kWakeDuration animations:^{
-        overlay.alpha = 0.0;
+        overlay.alpha = 0;
     } completion:^(BOOL finished) {
         [overlay removeFromSuperview];
     }];
-
-    [self scheduleIdleTimer];
+    if ([HADisplayPreferences mode] == HADisplayModeLegacy) [self scheduleIdleTimer];
 }
 
-/// Instant restore with no animation, used when the feature is disabled.
 - (void)wakeImmediately {
     if (!self.sleeping) return;
     self.sleeping = NO;
@@ -173,22 +289,18 @@ static const NSTimeInterval kWakeDuration = 0.35;
     self.sleepOverlay = nil;
 }
 
-#pragma mark - App lifecycle
-
-- (void)appWillResignActive {
-    // Pause idle timer when app is not active (control center, incoming call, etc.)
-    // Restore immediately if we dimmed the device so the app doesn't leave the
-    // system brightness at 0 while the user is outside the app.
-    [self.idleTimer invalidate];
-    self.idleTimer = nil;
+- (void)appWillResignActive:(NSNotification *)note {
+    self.foreground = NO;
+    [self invalidateTimers];
     [self wakeImmediately];
 }
 
-- (void)appDidBecomeActive {
-    if (!self.sleeping) {
-        [self scheduleIdleTimer];
-    }
-    // If we were sleeping when resigned, stay sleeping — user will touch to wake.
+- (void)appDidBecomeActive:(NSNotification *)note {
+    self.foreground = YES;
+    [self applyMode];
 }
 
+- (void)clockChanged:(NSNotification *)note {
+    if ([HADisplayPreferences mode] == HADisplayModeSchedule) [self evaluateSchedule];
+}
 @end

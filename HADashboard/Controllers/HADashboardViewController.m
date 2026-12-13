@@ -342,8 +342,7 @@ static NSString * const kSectionHeaderReuseId = @"HASectionHeader";
     // viewWillAppear may fire before the view is in a window on iOS 9 (self.view.window is nil).
     // Start the proximity wake controller now if it wasn't started there.
     if (!self.proximityWakeController
-            && [[HAAuthManager sharedManager] isKioskMode]
-            && [[HAAuthManager sharedManager] proximityWakeEnabled]) {
+            && self.view.window && [HADisplayPreferences needsController]) {
         self.proximityWakeController = [[HAProximityWakeController alloc]
             initWithWindow:self.view.window];
         [self.proximityWakeController start];
@@ -1853,9 +1852,8 @@ static inline NSString *HANormalizeState(id val) {
 
 - (void)applyKioskMode {
     BOOL kiosk = [[HAAuthManager sharedManager] isKioskMode];
-    BOOL wakeOnTouch = kiosk && [[HAAuthManager sharedManager] proximityWakeEnabled];
 
-    if (wakeOnTouch) {
+    if ([HADisplayPreferences needsController]) {
         if (!self.proximityWakeController && self.view.window) {
             self.proximityWakeController = [[HAProximityWakeController alloc]
                 initWithWindow:self.view.window];
