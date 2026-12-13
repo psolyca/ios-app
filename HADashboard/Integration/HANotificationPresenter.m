@@ -7,7 +7,7 @@
 
 NSString *const HADisplayNotificationReceivedNotification = @"HADisplayNotificationReceived";
 
-@interface HANotificationPresenter ()
+@interface HANotificationPresenter () <UNUserNotificationCenterDelegate>
 @property (nonatomic, assign) BOOL listening;
 @property (nonatomic, assign) BOOL permissionRequested;
 @end
@@ -28,6 +28,10 @@ NSString *const HADisplayNotificationReceivedNotification = @"HADisplayNotificat
 - (void)start {
     if (self.listening) return;
     self.listening = YES;
+
+    if (@available(iOS 10.0, *)) {
+        [UNUserNotificationCenter currentNotificationCenter].delegate = self;
+    }
 
     [self requestPermissionIfNeeded];
 
@@ -74,6 +78,14 @@ NSString *const HADisplayNotificationReceivedNotification = @"HADisplayNotificat
         [[UIApplication sharedApplication] registerUserNotificationSettings:settings];
         HALogI(@"notif", @"Registered iOS 9 notification settings");
     }
+}
+
+#pragma mark - Foreground Notification Presentation
+
+- (void)userNotificationCenter:(UNUserNotificationCenter *)center
+       willPresentNotification:(UNNotification *)notification
+         withCompletionHandler:(void (^)(UNNotificationPresentationOptions options))completionHandler API_AVAILABLE(ios(10.0)) {
+    completionHandler(UNNotificationPresentationOptionAlert | UNNotificationPresentationOptionSound);
 }
 
 #pragma mark - Notification Handling
