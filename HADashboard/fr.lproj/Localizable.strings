@@ -1014,3 +1014,7 @@
 "settings.display.stream_quality" = "Qualité du flux caméra";
 "settings.diagnostics.empty" = "Aucun événement de diagnostic local pour le moment.";
 "settings.diagnostics.clear" = "Effacer le journal de diagnostic local ?";
+"connection.error.protected_storage" = "L’iPad n’a pas pu enregistrer cette connexion de façon sécurisée. Déverrouillez-le et réessayez. Si le problème persiste, vérifiez la signature de l’app et le journal de diagnostic.";
+"connection.storage.title" = "Stockage sécurisé indisponible";
+"connection.storage.session_explanation" = "Vous pouvez utiliser le tableau de bord tant que l’app reste ouverte. Les nouveaux jetons ne seront pas enregistrés. Reconnectez-vous après fermeture.";
+"connection.storage.session_only" = "Continuer pour cette session";

@@ -376,8 +376,13 @@ static NSString *const kRedirectURI = @"https://hadashboard.local/";
             NSDictionary *result = [self parseJSONData:data];
 
             if (httpResp.statusCode != 200 || !result) {
-                NSString *errMsg = [result[@"error_description"] isKindOfClass:[NSString class]] ? result[@"error_description"] : @"Token exchange failed";
-                ha_dispatchMainCompletion(completion, nil, [self errorWithMessage:errMsg code:httpResp.statusCode]);
+                // Identify a server-confirmed invalid grant without retaining
+                // the response body or mistaking transport errors for logout.
+                BOOL rejected = (httpResp.statusCode == 400 || httpResp.statusCode == 401) &&
+                    [result[@"error"] isKindOfClass:[NSString class]] && [result[@"error"] isEqualToString:@"invalid_grant"];
+                NSError *tokenError = [NSError errorWithDomain:@"HAOAuthClient" code:httpResp.statusCode
+                    userInfo:@{NSLocalizedDescriptionKey:@"Token exchange failed", @"HAOAuthCredentialRejected":@(rejected)}];
+                ha_dispatchMainCompletion(completion, nil, tokenError);
                 return;
             }
 

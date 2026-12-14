@@ -1,5 +1,7 @@
 #import "HAAuthManager.h"
 #import "HAKeychainHelper.h"
+#import "HASafeDiagnostics.h"
+#import <math.h>
 #import "HAOAuthClient.h"
 #import "HALog.h"
 #import "HAStreamingManager.h"
@@ -9,6 +11,10 @@
 
 NSString *const HAAuthManagerDidUpdateNotification = @"HAAuthManagerDidUpdateNotification";
 
+static NSString *const kCredentialRecordKey = @"ha_credentials_v2";
+static NSString *const kConnectionProfileKey = @"ha_connection_profile_v2";
+static NSString *const kSuppressRestoreKey = @"ha_auth_skip_restore";
+static NSString *const kMigratedLegacyKey = @"ha_auth_ignore_legacy";
 static NSString *const kServerURLKey     = @"ha_server_url";
 static NSString *const kAccessTokenKey   = @"ha_access_token";
 static NSString *const kAuthModeKey      = @"ha_auth_mode";
@@ -37,6 +43,12 @@ static NSString *const kCameraGlobalMuteKey = @"HACameraGlobalMute";
 @property (nonatomic, strong) NSTimer *refreshTimer;
 @property (nonatomic, strong) NSMutableArray<void (^)(BOOL, NSError *)> *pendingRefreshCompletions;
 @property (nonatomic, assign) NSUInteger credentialGeneration;
+@property (nonatomic, assign, readwrite) NSInteger credentialStorageStatus;
+@property (nonatomic, assign) NSUInteger transientRefreshFailures;
+@property (nonatomic, assign, getter=isSessionOnly) BOOL sessionOnly;
+- (OSStatus)persistURL:(NSString *)url access:(NSString *)access refresh:(NSString *)refresh mode:(HAAuthMode)mode expiry:(NSDate *)expiry;
+- (BOOL)saveURL:(NSString *)url access:(NSString *)access refresh:(NSString *)refresh mode:(HAAuthMode)mode expiry:(NSDate *)expiry;
+- (void)updateAccessToken:(NSString *)accessToken refreshToken:(NSString *)refreshToken expiresIn:(NSTimeInterval)expiresIn;
 @end
 
 @implementation HAAuthManager
@@ -53,13 +65,7 @@ static NSString *const kCameraGlobalMuteKey = @"HACameraGlobalMute";
 - (instancetype)init {
     self = [super init];
     if (self) {
-        HALogD(@"auth", @"HAAuthManager init BEGIN — keychain reads");
-        _serverURL = [HAKeychainHelper stringForKey:kServerURLKey];
-        HALogD(@"auth", @"  keychain: serverURL done");
-        _accessToken = [HAKeychainHelper stringForKey:kAccessTokenKey];
-        HALogD(@"auth", @"  keychain: accessToken done");
-        _refreshToken = [HAKeychainHelper stringForKey:kRefreshTokenKey];
-        HALogD(@"auth", @"  keychain: refreshToken done");
+        [self restoreStoredCredentials];
         _selectedDashboardPath = [[NSUserDefaults standardUserDefaults] stringForKey:kSelectedDashboardKey];
         _kioskMode = [[NSUserDefaults standardUserDefaults] boolForKey:kKioskModeKey];
         _proximityWakeEnabled = [[NSUserDefaults standardUserDefaults] boolForKey:kProximityWakeKey];
@@ -77,26 +83,144 @@ static NSString *const kCameraGlobalMuteKey = @"HACameraGlobalMute";
             _cameraGlobalMute = YES;
         }
 
-        // Restore auth mode
-        NSString *modeStr = [HAKeychainHelper stringForKey:kAuthModeKey];
-        HALogD(@"auth", @"  keychain: authMode done");
-        _authMode = [modeStr integerValue]; // 0 (token) if nil
-
-        // Restore token expiry
-        NSString *expiryStr = [HAKeychainHelper stringForKey:kTokenExpiryKey];
-        HALogD(@"auth", @"  keychain: tokenExpiry done");
-        if (expiryStr) {
-            _tokenExpiresAt = [NSDate dateWithTimeIntervalSince1970:[expiryStr doubleValue]];
-        }
-
-        HALogD(@"auth", @"HAAuthManager init END");
-
         // Schedule refresh if needed
         if (_authMode == HAAuthModeOAuth && _refreshToken.length > 0) {
             [self scheduleTokenRefresh];
         }
     }
     return self;
+}
+
+// Only a URL without embedded authentication or query parameters may leave
+// Keychain. In particular, never put userinfo or a query token in preferences.
++ (NSString *)safeProfileURL:(NSString *)url {
+    if (!url.length) return nil;
+    NSURLComponents *parts = [NSURLComponents componentsWithString:url];
+    NSString *scheme = parts.scheme.lowercaseString;
+    if (!parts.host.length || !([scheme isEqualToString:@"http"] || [scheme isEqualToString:@"https"]) ||
+        parts.user != nil || parts.password != nil || parts.query != nil || parts.fragment != nil) return nil;
+
+    // Avoid persisting a credential-bearing path segment as plain preferences.
+    // The full connection URL is still restored from the protected record.
+    parts.path = @"";
+    return parts.string;
+}
+
+- (void)saveConnectionProfileForURL:(NSString *)url mode:(HAAuthMode)mode {
+    NSString *safeURL = [HAAuthManager safeProfileURL:url];
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    if (safeURL) {
+        [defaults setObject:@{@"url":safeURL, @"mode":@(mode)} forKey:kConnectionProfileKey];
+    } else {
+        [defaults removeObjectForKey:kConnectionProfileKey];
+    }
+}
+
+/// Separate methods make it possible to test the state machine with a
+/// deterministic Keychain backend even when CI is not signed for device use.
+- (NSString *)readSecretForKey:(NSString *)key status:(OSStatus *)status {
+    return [HAKeychainHelper stringForKey:key status:status];
+}
+
+- (OSStatus)writeSecret:(NSString *)value forKey:(NSString *)key {
+    return [HAKeychainHelper writeString:value forKey:key];
+}
+
+- (void)restoreStoredCredentials {
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    NSDictionary *profile = [defaults dictionaryForKey:kConnectionProfileKey];
+    NSString *profileURL = [profile[@"url"] isKindOfClass:[NSString class]] ? profile[@"url"] : nil;
+    NSNumber *profileMode = [profile[@"mode"] isKindOfClass:[NSNumber class]] ? profile[@"mode"] : nil;
+    self.serverURL = [HAAuthManager safeProfileURL:profileURL];
+    self.authMode = profileMode.integerValue == HAAuthModeOAuth ? HAAuthModeOAuth : HAAuthModeToken;
+    if ([defaults boolForKey:kSuppressRestoreKey]) {
+        self.credentialStorageStatus = errSecItemNotFound;
+        [HASafeDiagnostics record:HASafeDiagnosticEventAuthRestore code:1];
+        return;
+    }
+    OSStatus status = errSecSuccess;
+    NSString *record = [self readSecretForKey:kCredentialRecordKey status:&status];
+    NSDictionary *values = nil;
+    BOOL migrate = NO;
+
+    if (status == errSecSuccess && record.length) {
+        id parsed = [NSJSONSerialization JSONObjectWithData:[record dataUsingEncoding:NSUTF8StringEncoding] options:0 error:NULL];
+        if ([parsed isKindOfClass:[NSDictionary class]]) values = parsed;
+        else status = errSecDecode;
+    } else if (status == errSecItemNotFound && ![defaults boolForKey:kMigratedLegacyKey]) {
+        // Older builds stored the fields in individual records. Use them only
+        // if the new format is genuinely absent, never on a Keychain error.
+        OSStatus tokenStatus = errSecSuccess;
+        NSString *oldToken = [self readSecretForKey:kAccessTokenKey status:&tokenStatus];
+        OSStatus urlStatus = errSecSuccess;
+        NSString *oldURL = [self readSecretForKey:kServerURLKey status:&urlStatus];
+        OSStatus modeStatus = errSecSuccess;
+        NSString *oldMode = [self readSecretForKey:kAuthModeKey status:&modeStatus];
+        if (oldURL.length) self.serverURL = [HAAuthManager safeProfileURL:oldURL];
+        if (oldMode.length) self.authMode = oldMode.integerValue == HAAuthModeOAuth ? HAAuthModeOAuth : HAAuthModeToken;
+        if (oldURL.length) [self saveConnectionProfileForURL:oldURL mode:self.authMode];
+        if (oldToken.length && oldURL.length &&
+            (modeStatus == errSecSuccess || modeStatus == errSecItemNotFound)) {
+            OSStatus refreshStatus = errSecSuccess;
+            NSString *oldRefresh = self.authMode == HAAuthModeOAuth ?
+                [self readSecretForKey:kRefreshTokenKey status:&refreshStatus] : nil;
+            if (self.authMode == HAAuthModeToken || oldRefresh.length) {
+                NSString *oldExpiry = [self readSecretForKey:kTokenExpiryKey status:NULL];
+                values = @{@"url":oldURL, @"access":oldToken, @"mode":@(self.authMode),
+                           @"refresh":oldRefresh ?: @"", @"expiry":@([oldExpiry doubleValue])};
+                status = errSecSuccess;
+                migrate = YES;
+            } else {
+                status = refreshStatus;
+            }
+        } else if (tokenStatus != errSecItemNotFound && tokenStatus != errSecSuccess) {
+            status = tokenStatus;
+        } else if (urlStatus != errSecItemNotFound && urlStatus != errSecSuccess) {
+            status = urlStatus;
+        } else if (modeStatus != errSecItemNotFound && modeStatus != errSecSuccess) {
+            status = modeStatus;
+        }
+    }
+
+    NSString *url = [values[@"url"] isKindOfClass:[NSString class]] ? values[@"url"] : nil;
+    NSString *access = [values[@"access"] isKindOfClass:[NSString class]] ? values[@"access"] : nil;
+    NSString *refresh = [values[@"refresh"] isKindOfClass:[NSString class]] ? values[@"refresh"] : nil;
+    NSNumber *mode = [values[@"mode"] isKindOfClass:[NSNumber class]] ? values[@"mode"] : nil;
+    NSNumber *expiry = [values[@"expiry"] isKindOfClass:[NSNumber class]] ? values[@"expiry"] : nil;
+    BOOL oauth = mode.integerValue == HAAuthModeOAuth;
+    if (status == errSecSuccess && url.length && access.length &&
+        mode && (mode.integerValue == HAAuthModeToken || oauth) && (!oauth || refresh.length)) {
+        self.serverURL = url;
+        self.accessToken = access;
+        self.authMode = mode.integerValue;
+        self.refreshToken = oauth ? refresh : nil;
+        NSTimeInterval expiresAt = expiry.doubleValue;
+        self.tokenExpiresAt = oauth && isfinite(expiresAt) && expiresAt > 0 ?
+            [NSDate dateWithTimeIntervalSince1970:expiresAt] : (oauth ? [NSDate date] : nil);
+        [self saveConnectionProfileForURL:url mode:self.authMode];
+        if (migrate) {
+            // Keep the readable legacy items for rollback. Never erase them
+            // merely because migration could not write the new atomic record.
+            status = [self persistURL:url access:access refresh:self.refreshToken
+                                  mode:self.authMode expiry:self.tokenExpiresAt];
+            if (status == errSecSuccess) [defaults setBool:YES forKey:kMigratedLegacyKey];
+        }
+    } else if (status == errSecSuccess) {
+        status = errSecDecode;
+    }
+    self.credentialStorageStatus = status;
+    [HASafeDiagnostics record:HASafeDiagnosticEventAuthRestore
+                          code:self.accessToken.length ? 0 : (status == errSecDecode ? 4 : 1)];
+}
+
+- (BOOL)retryStoredCredentialRestore {
+    if (self.accessToken.length || (self.credentialStorageStatus != errSecInteractionNotAllowed &&
+                                   self.credentialStorageStatus != errSecNotAvailable)) return NO;
+    [self restoreStoredCredentials];
+    if (!self.accessToken.length) return NO;
+    [self scheduleTokenRefresh];
+    [[NSNotificationCenter defaultCenter] postNotificationName:HAAuthManagerDidUpdateNotification object:self];
+    return YES;
 }
 
 - (BOOL)isConfigured {
@@ -120,66 +244,109 @@ static NSString *const kCameraGlobalMuteKey = @"HACameraGlobalMute";
     return normalized;
 }
 
-- (void)saveServerURL:(NSString *)url token:(NSString *)token {
-    [self invalidatePendingTokenRefreshes];
-    NSString *normalizedURL = [HAAuthManager normalizedURL:url];
-
-    [HAKeychainHelper setString:normalizedURL forKey:kServerURLKey];
-    [HAKeychainHelper setString:token forKey:kAccessTokenKey];
-    [HAKeychainHelper setString:@"0" forKey:kAuthModeKey];
-
-    // Clear OAuth-specific keys
-    [HAKeychainHelper removeItemForKey:kRefreshTokenKey];
-    [HAKeychainHelper removeItemForKey:kTokenExpiryKey];
-
-    self.serverURL = normalizedURL;
-    self.accessToken = token;
-    self.authMode = HAAuthModeToken;
-    self.refreshToken = nil;
-    self.tokenExpiresAt = nil;
-
-    [self.refreshTimer invalidate];
-    self.refreshTimer = nil;
-
-    [[NSNotificationCenter defaultCenter] postNotificationName:HAAuthManagerDidUpdateNotification object:self];
+- (OSStatus)persistURL:(NSString *)url access:(NSString *)access refresh:(NSString *)refresh
+                 mode:(HAAuthMode)mode expiry:(NSDate *)expiry {
+    if (!url.length || !access.length || (mode == HAAuthModeOAuth && !refresh.length)) return errSecParam;
+    NSData *encoded = [NSJSONSerialization dataWithJSONObject:
+        @{@"url":url, @"access":access, @"refresh":refresh ?: @"",
+          @"mode":@(mode), @"expiry":@([expiry timeIntervalSince1970])}
+                                   options:0 error:NULL];
+    if (!encoded) return errSecParam;
+    NSString *record = [[NSString alloc] initWithData:encoded encoding:NSUTF8StringEncoding];
+    return [self writeSecret:record forKey:kCredentialRecordKey];
 }
 
-- (void)saveOAuthCredentials:(NSString *)serverURL
+- (BOOL)saveServerURL:(NSString *)url token:(NSString *)token {
+    return [self saveURL:url access:token refresh:nil mode:HAAuthModeToken expiry:nil];
+}
+
+- (BOOL)saveOAuthCredentials:(NSString *)serverURL
                  accessToken:(NSString *)accessToken
                 refreshToken:(NSString *)refreshToken
                    expiresIn:(NSTimeInterval)expiresIn {
+    NSTimeInterval lifetime = isfinite(expiresIn) && expiresIn > 0 ? expiresIn : 1800;
+    return [self saveURL:serverURL access:accessToken refresh:refreshToken mode:HAAuthModeOAuth
+                 expiry:[NSDate dateWithTimeIntervalSinceNow:lifetime]];
+}
+
+- (BOOL)saveURL:(NSString *)url access:(NSString *)access refresh:(NSString *)refresh
+           mode:(HAAuthMode)mode expiry:(NSDate *)expiry {
+    NSString *normalizedURL = [HAAuthManager normalizedURL:url];
+    OSStatus status = [self persistURL:normalizedURL access:access refresh:refresh mode:mode expiry:expiry];
+    self.credentialStorageStatus = status;
+    [HASafeDiagnostics record:HASafeDiagnosticEventAuthSignIn
+                          code:status == errSecSuccess ? 0 : (status == errSecParam ? 4 : 1)];
+    if (status != errSecSuccess) {
+        // On a fresh sign-in keep the non-secret fields for recovery but do
+        // not present an unauthenticated or non-persistent save as success.
+        if (!self.accessToken.length) {
+            [self saveConnectionProfileForURL:normalizedURL mode:mode];
+            self.serverURL = [HAAuthManager safeProfileURL:normalizedURL];
+            self.authMode = mode;
+        }
+        return NO;
+    }
+
     [self invalidatePendingTokenRefreshes];
-    NSString *normalizedURL = [HAAuthManager normalizedURL:serverURL];
-    NSDate *expiry = [NSDate dateWithTimeIntervalSinceNow:expiresIn];
+    self.sessionOnly = NO;
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    [defaults setBool:YES forKey:kMigratedLegacyKey];
+    [defaults removeObjectForKey:kSuppressRestoreKey];
+    [self saveConnectionProfileForURL:normalizedURL mode:mode];
+    self.serverURL = normalizedURL;
+    self.accessToken = access;
+    self.authMode = mode;
+    self.refreshToken = refresh;
+    self.tokenExpiresAt = expiry;
+    self.transientRefreshFailures = 0;
+    [self scheduleTokenRefresh];
+    [[NSNotificationCenter defaultCenter] postNotificationName:HAAuthManagerDidUpdateNotification object:self];
+    return YES;
+}
 
-    [HAKeychainHelper setString:normalizedURL forKey:kServerURLKey];
-    [HAKeychainHelper setString:accessToken forKey:kAccessTokenKey];
-    [HAKeychainHelper setString:@"1" forKey:kAuthModeKey];
-    [HAKeychainHelper setString:refreshToken forKey:kRefreshTokenKey];
-    [HAKeychainHelper setString:[NSString stringWithFormat:@"%f", [expiry timeIntervalSince1970]] forKey:kTokenExpiryKey];
-
+- (void)useSessionServerURL:(NSString *)url
+                accessToken:(NSString *)accessToken
+               refreshToken:(NSString *)refreshToken
+                       mode:(HAAuthMode)mode
+                  expiresIn:(NSTimeInterval)expiresIn {
+    NSString *normalizedURL = [HAAuthManager normalizedURL:url];
+    if (!normalizedURL.length || !accessToken.length || (mode == HAAuthModeOAuth && !refreshToken.length)) return;
+    [self invalidatePendingTokenRefreshes];
+    self.sessionOnly = YES;
+    // The user explicitly chose not to persist this session. Keep the
+    // non-secret connection choice, but never silently reload a prior account.
+    [[NSUserDefaults standardUserDefaults] setBool:YES forKey:kSuppressRestoreKey];
+    [self saveConnectionProfileForURL:normalizedURL mode:mode];
     self.serverURL = normalizedURL;
     self.accessToken = accessToken;
-    self.authMode = HAAuthModeOAuth;
-    self.refreshToken = refreshToken;
-    self.tokenExpiresAt = expiry;
-
+    self.authMode = mode;
+    self.refreshToken = mode == HAAuthModeOAuth ? refreshToken : nil;
+    NSTimeInterval lifetime = isfinite(expiresIn) && expiresIn > 0 ? expiresIn : 1800;
+    self.tokenExpiresAt = mode == HAAuthModeOAuth ? [NSDate dateWithTimeIntervalSinceNow:lifetime] : nil;
+    self.transientRefreshFailures = 0;
     [self scheduleTokenRefresh];
-
     [[NSNotificationCenter defaultCenter] postNotificationName:HAAuthManagerDidUpdateNotification object:self];
 }
 
 - (void)updateAccessToken:(NSString *)accessToken expiresIn:(NSTimeInterval)expiresIn {
-    NSDate *expiry = [NSDate dateWithTimeIntervalSinceNow:expiresIn];
+    [self updateAccessToken:accessToken refreshToken:self.refreshToken expiresIn:expiresIn];
+}
 
-    [HAKeychainHelper setString:accessToken forKey:kAccessTokenKey];
-    [HAKeychainHelper setString:[NSString stringWithFormat:@"%f", [expiry timeIntervalSince1970]] forKey:kTokenExpiryKey];
-
+- (void)updateAccessToken:(NSString *)accessToken refreshToken:(NSString *)refreshToken expiresIn:(NSTimeInterval)expiresIn {
+    if (!accessToken.length) return;
+    NSTimeInterval lifetime = isfinite(expiresIn) && expiresIn > 0 ? expiresIn : 1800;
+    NSDate *expiry = [NSDate dateWithTimeIntervalSinceNow:lifetime];
+    if (!self.isSessionOnly) {
+        self.credentialStorageStatus = [self persistURL:self.serverURL access:accessToken refresh:refreshToken
+                                                  mode:self.authMode expiry:expiry];
+    }
+    // A verified update can still serve the current session during a transient
+    // Keychain outage. A failed write never destroys the previous saved record.
     self.accessToken = accessToken;
+    self.refreshToken = refreshToken;
     self.tokenExpiresAt = expiry;
-
+    self.transientRefreshFailures = 0;
     [self scheduleTokenRefresh];
-
     [[NSNotificationCenter defaultCenter] postNotificationName:HAAuthManagerDidUpdateNotification object:self];
 }
 
@@ -207,13 +374,25 @@ static NSString *const kCameraGlobalMuteKey = @"HACameraGlobalMute";
                                                         repeats:NO];
 }
 
+- (void)scheduleTransientRefreshRetry {
+    if (self.authMode != HAAuthModeOAuth || !self.refreshToken.length) return;
+    [self.refreshTimer invalidate];
+    self.transientRefreshFailures = MIN(self.transientRefreshFailures + 1, (NSUInteger)6);
+    NSTimeInterval delay = MIN(300.0, 5.0 * (1UL << self.transientRefreshFailures));
+    self.refreshTimer = [NSTimer scheduledTimerWithTimeInterval:delay
+                                                         target:self
+                                                       selector:@selector(proactiveRefresh)
+                                                       userInfo:nil
+                                                        repeats:NO];
+}
+
 - (void)proactiveRefresh {
     HALogD(@"auth", @"Proactive token refresh triggered");
     [self refreshAccessTokenWithCompletion:^(BOOL success, NSError *error) {
         if (success) {
             HALogI(@"auth", @"Proactive refresh succeeded");
         } else {
-            HALogE(@"auth", @"Proactive refresh failed: %@", error.localizedDescription);
+            HALogE(@"auth", @"Proactive refresh failed (code %ld)", (long)error.code);
         }
     }];
 }
@@ -263,15 +442,27 @@ static NSString *const kCameraGlobalMuteKey = @"HACameraGlobalMute";
             if (refreshGeneration != self.credentialGeneration) return;
         }
         BOOL success = NO;
-        if (error || !tokenResponse[@"access_token"]) {
-            HALogE(@"auth", @"Token refresh failed: %@", error.localizedDescription);
+        NSString *newToken = [tokenResponse[@"access_token"] isKindOfClass:[NSString class]] ? tokenResponse[@"access_token"] : nil;
+        NSError *resultError = error;
+        if (error || !newToken.length) {
+            BOOL rejected = [error.domain isEqualToString:@"HAOAuthClient"] &&
+                [error.userInfo[@"HAOAuthCredentialRejected"] boolValue];
+            [HASafeDiagnostics record:HASafeDiagnosticEventAuthRefresh code:rejected ? 2 : (error ? 3 : 4)];
+            if (!rejected && !([error.domain isEqualToString:NSURLErrorDomain] && error.code == NSURLErrorCancelled)) {
+                [self scheduleTransientRefreshRetry];
+            }
+            if (!resultError) {
+                resultError = [NSError errorWithDomain:@"HAAuthManager" code:0
+                                              userInfo:@{NSLocalizedDescriptionKey:@"Invalid token refresh response"}];
+            }
+            HALogE(@"auth", @"Token refresh failed (code %ld)", (long)resultError.code);
         } else {
-            NSString *newToken = tokenResponse[@"access_token"];
-            NSTimeInterval expiresIn = [tokenResponse[@"expires_in"] doubleValue];
-            if (expiresIn <= 0) expiresIn = 1800; // Default 30 min
-
-            [self updateAccessToken:newToken expiresIn:expiresIn];
-            HALogI(@"auth", @"Token refreshed, expires in %.0fs", expiresIn);
+            NSString *refresh = [tokenResponse[@"refresh_token"] isKindOfClass:[NSString class]] ? tokenResponse[@"refresh_token"] : nil;
+            id rawExpiry = tokenResponse[@"expires_in"];
+            NSTimeInterval expiresIn = [rawExpiry respondsToSelector:@selector(doubleValue)] ? [rawExpiry doubleValue] : 0;
+            [self updateAccessToken:newToken refreshToken:refresh.length ? refresh : self.refreshToken expiresIn:expiresIn];
+            [HASafeDiagnostics record:HASafeDiagnosticEventAuthRefresh
+                                  code:self.isSessionOnly || self.credentialStorageStatus == errSecSuccess ? 0 : 1];
             success = YES;
         }
 
@@ -281,7 +472,7 @@ static NSString *const kCameraGlobalMuteKey = @"HACameraGlobalMute";
             self.pendingRefreshCompletions = nil;
         }
         for (void (^cb)(BOOL, NSError *) in completions) {
-            cb(success, error);
+            cb(success, resultError);
         }
     }];
 }
@@ -380,6 +571,7 @@ static NSString *const kCameraGlobalMuteKey = @"HACameraGlobalMute";
     [[HACameraRegistrationManager sharedManager] resetLocalRegistrationState];
     [self invalidatePendingTokenRefreshes];
 
+    [HAKeychainHelper removeItemForKey:kCredentialRecordKey];
     [HAKeychainHelper removeItemForKey:kServerURLKey];
     [HAKeychainHelper removeItemForKey:kAccessTokenKey];
     [HAKeychainHelper removeItemForKey:kAuthModeKey];
@@ -391,8 +583,15 @@ static NSString *const kCameraGlobalMuteKey = @"HACameraGlobalMute";
     if (bundleIdentifier.length) {
         [defaults removePersistentDomainForName:bundleIdentifier];
     }
+    // The non-secret tombstone must survive the preference-domain reset. A
+    // Keychain deletion can fail while locked; old secrets must not reappear.
+    [defaults removeObjectForKey:kConnectionProfileKey];
+    [defaults setBool:YES forKey:kSuppressRestoreKey];
+    [defaults setBool:YES forKey:kMigratedLegacyKey];
     [defaults synchronize];
-
+    self.credentialStorageStatus = errSecItemNotFound;
+    self.sessionOnly = NO;
+    self.transientRefreshFailures = 0;
     self.serverURL = nil;
     self.accessToken = nil;
     self.authMode = HAAuthModeToken;

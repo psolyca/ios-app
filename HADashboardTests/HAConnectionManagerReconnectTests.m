@@ -125,10 +125,11 @@
     // Point at an address nothing is listening on — we only care that
     // -connect takes the "configured" branch and resets state synchronously
     // before any (necessarily async) socket I/O happens.
-    [auth saveOAuthCredentials:@"http://127.0.0.1:1"
-                   accessToken:@"test-access"
-                  refreshToken:@"test-refresh"
-                     expiresIn:3600];
+    // Test only the reconnect state; CI may not have a signed Keychain.
+    NSString *previousServer = auth.serverURL;
+    NSString *previousToken = auth.accessToken;
+    [auth setValue:@"http://127.0.0.1:1" forKey:@"serverURL"];
+    [auth setValue:@"test-access" forKey:@"accessToken"];
 
     for (NSInteger i = 0; i < 3; i++) {
         [mgr scheduleReconnect];
@@ -143,7 +144,8 @@
     XCTAssertFalse(mgr.intentionalDisconnect);
 
     [mgr disconnect];
-    [auth clearCredentials];
+    [auth setValue:previousServer forKey:@"serverURL"];
+    [auth setValue:previousToken forKey:@"accessToken"];
 }
 
 #pragma mark - Timer lifecycle

@@ -55,6 +55,8 @@ static NSString *const kModeToken   = @"token";
         _hasHomeAssistantProvider = YES;
         _hasTrustedNetworkProvider = NO;
         _authModes = @[kModeLogin, kModeToken];
+        [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(protectedDataAvailable:)
+            name:UIApplicationProtectedDataDidBecomeAvailable object:nil];
         [self setupUI];
     }
     return self;
@@ -332,6 +334,11 @@ static NSString *const kModeToken   = @"token";
 
 #pragma mark - Public
 
+- (void)protectedDataAvailable:(NSNotification *)notification {
+    if (!self.window || ![[HAAuthManager sharedManager] retryStoredCredentialRestore]) return;
+    [self.delegate connectionFormDidConnect:self];
+}
+
 - (void)loadExistingCredentials {
     HAAuthManager *auth = [HAAuthManager sharedManager];
     if (auth.serverURL) {
@@ -339,7 +346,7 @@ static NSString *const kModeToken   = @"token";
         [self probeAuthProvidersForURL:auth.serverURL];
     }
 
-    if (auth.authMode == HAAuthModeOAuth) {
+    if (!auth.serverURL.length || auth.authMode == HAAuthModeOAuth) {
         [self selectMode:kModeLogin];
     } else {
         if (auth.accessToken) {
@@ -378,12 +385,17 @@ static NSString *const kModeToken   = @"token";
     if (urlString.length == 0) return;
 
     NSString *normalized = [HAAuthManager normalizedURL:urlString];
+    NSURLComponents *parts = [NSURLComponents componentsWithString:normalized];
+    if (!parts.host.length || !([parts.scheme.lowercaseString isEqualToString:@"https"] ||
+                                [parts.scheme.lowercaseString isEqualToString:@"http"])) return;
     if ([self.lastProbedURL isEqualToString:normalized]) return;
     self.lastProbedURL = normalized;
 
     HAOAuthClient *oauth = [[HAOAuthClient alloc] initWithServerURL:normalized];
     [oauth fetchAuthProviders:^(NSArray *providers, NSError *error) {
+        if (![self.lastProbedURL isEqualToString:normalized]) return;
         if (error || !providers) {
+            self.lastProbedURL = nil; // Permit discovery again when the network returns.
             self.hasHomeAssistantProvider = YES;
             self.hasTrustedNetworkProvider = NO;
             [self rebuildSegments];
@@ -403,10 +415,8 @@ static NSString *const kModeToken   = @"token";
         self.hasTrustedNetworkProvider = foundTrusted;
         [self rebuildSegments];
 
-        // Auto-select trusted network if it just appeared
-        if (foundTrusted) {
-            [self selectMode:kModeTrusted];
-        }
+        // Retain the selected username/password or token mode when it is
+        // still supported; discovering Trusted Networks is not a user choice.
     }];
 }
 
@@ -678,15 +688,20 @@ static NSString *const kModeToken   = @"token";
             return;
         }
 
-        NSString *accessToken = tokenResponse[@"access_token"];
-        NSString *refreshToken = tokenResponse[@"refresh_token"];
-        NSTimeInterval expiresIn = [tokenResponse[@"expires_in"] doubleValue];
-        if (expiresIn <= 0) expiresIn = 1800;
-
-        [[HAAuthManager sharedManager] saveOAuthCredentials:urlString
-                                               accessToken:accessToken
-                                              refreshToken:refreshToken
-                                                 expiresIn:expiresIn];
+        NSString *accessToken = [tokenResponse[@"access_token"] isKindOfClass:[NSString class]] ? tokenResponse[@"access_token"] : nil;
+        NSString *refreshToken = [tokenResponse[@"refresh_token"] isKindOfClass:[NSString class]] ? tokenResponse[@"refresh_token"] : nil;
+        id rawExpiry = tokenResponse[@"expires_in"];
+        NSTimeInterval expiresIn = [rawExpiry respondsToSelector:@selector(doubleValue)] ? [rawExpiry doubleValue] : 0;
+        if (!accessToken.length || !refreshToken.length) {
+            [self showStatus:HALocalizedString(@"connection.error.unexpected_response", @"Status for an incomplete OAuth response.") isError:YES];
+            return;
+        }
+        HAAuthManager *auth = [HAAuthManager sharedManager];
+        self.passwordField.text = @"";
+        if (![auth saveOAuthCredentials:urlString accessToken:accessToken refreshToken:refreshToken expiresIn:expiresIn]) {
+            [self offerSessionOnlyForURL:urlString access:accessToken refresh:refreshToken mode:HAAuthModeOAuth expiresIn:expiresIn];
+            return;
+        }
         [self showStatus:HALocalizedString(@"connection.status.connected", @"Status text on the connection form after a successful connection.") isError:NO];
         [self.delegate connectionFormDidConnect:self];
     }];
@@ -715,7 +730,10 @@ static NSString *const kModeToken   = @"token";
             return;
         }
 
-        [[HAAuthManager sharedManager] saveServerURL:urlString token:token];
+        if (![[HAAuthManager sharedManager] saveServerURL:urlString token:token]) {
+            [self offerSessionOnlyForURL:urlString access:token refresh:nil mode:HAAuthModeToken expiresIn:0];
+            return;
+        }
         [self showStatus:HALocalizedString(@"connection.status.connected", @"Status text on the connection form after a successful connection.") isError:NO];
         [self.delegate connectionFormDidConnect:self];
     }];
@@ -750,6 +768,30 @@ static NSString *const kModeToken   = @"token";
 
         [self exchangeAuthCode:authCode withOAuthClient:oauth serverURL:urlString];
     }];
+}
+
+- (void)offerSessionOnlyForURL:(NSString *)url access:(NSString *)access refresh:(NSString *)refresh
+                          mode:(HAAuthMode)mode expiresIn:(NSTimeInterval)expiresIn {
+    NSString *message = HALocalizedString(@"connection.error.protected_storage", @"Keychain could not save credentials; no insecure fallback.");
+    [self showStatus:message isError:YES];
+    UIViewController *presenter = [self firstAvailableViewController];
+    if (!presenter || presenter.presentedViewController) return;
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:
+        HALocalizedString(@"connection.storage.title", @"Title when successful authentication could not be saved in Keychain.")
+        message:HALocalizedString(@"connection.storage.session_explanation", @"Explain that continuation is memory-only and closing signs out.")
+        preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:HALocalizedString(@"action.cancel", @"Cancel option.")
+        style:UIAlertActionStyleCancel handler:nil]];
+    __weak HAConnectionFormView *weakSelf = self;
+    [alert addAction:[UIAlertAction actionWithTitle:HALocalizedString(@"connection.storage.session_only", @"Continue in memory without saving.")
+        style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+            HAConnectionFormView *form = weakSelf;
+            if (!form.window) return;
+            [[HAAuthManager sharedManager] useSessionServerURL:url accessToken:access refreshToken:refresh mode:mode expiresIn:expiresIn];
+            form.tokenField.text = @"";
+            [form.delegate connectionFormDidConnect:form];
+        }]];
+    [presenter presentViewController:alert animated:YES completion:nil];
 }
 
 - (void)showStatus:(NSString *)text isError:(BOOL)isError {

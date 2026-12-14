@@ -19,6 +19,9 @@ typedef NS_ENUM(NSInteger, HAAuthMode) {
 @property (nonatomic, copy, readonly) NSString *refreshToken;
 @property (nonatomic, copy, readonly) NSDate *tokenExpiresAt;
 
+/// Security Framework result for the most recent credential restore/save.
+@property (nonatomic, readonly) NSInteger credentialStorageStatus;
+
 /// Non-secret generation that changes whenever the configured server/account
 /// credentials are replaced or cleared. Access-token refreshes keep it stable.
 @property (nonatomic, readonly) NSUInteger authenticationRevision;
@@ -42,14 +45,24 @@ typedef NS_ENUM(NSInteger, HAAuthMode) {
 /// Camera streams are muted by default in grid and fullscreen (default: YES)
 @property (nonatomic, readonly) BOOL cameraGlobalMute;
 
-/// Save long-lived access token (existing flow)
-- (void)saveServerURL:(NSString *)url token:(NSString *)token;
+/// Save a long-lived access token; returns YES only after Keychain commit.
+- (BOOL)saveServerURL:(NSString *)url token:(NSString *)token;
 
-/// Save OAuth credentials from login flow
-- (void)saveOAuthCredentials:(NSString *)serverURL
+/// Save OAuth credentials; returns YES only after Keychain commit.
+- (BOOL)saveOAuthCredentials:(NSString *)serverURL
                  accessToken:(NSString *)accessToken
                 refreshToken:(NSString *)refreshToken
                    expiresIn:(NSTimeInterval)expiresIn;
+
+/// Explicit session-only login: tokens are never written to Keychain or preferences.
+- (void)useSessionServerURL:(NSString *)url
+                accessToken:(NSString *)accessToken
+               refreshToken:(NSString *)refreshToken
+                       mode:(HAAuthMode)mode
+                  expiresIn:(NSTimeInterval)expiresIn;
+
+/// Retry a startup read that was blocked while protected data was unavailable.
+- (BOOL)retryStoredCredentialRestore;
 
 /// Update just the access token after a refresh
 - (void)updateAccessToken:(NSString *)accessToken expiresIn:(NSTimeInterval)expiresIn;
