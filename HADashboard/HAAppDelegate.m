@@ -11,6 +11,7 @@
 #import "HAIconMapper.h"
 #import "HAPerfMonitor.h"
 #import "HALog.h"
+#import "HASafeDiagnostics.h"
 #import "HAEntityStateCache.h"
 #import "HADeviceIntegrationManager.h"
 #import "HADeviceRegistration.h"
@@ -75,6 +76,7 @@
 @implementation HAAppDelegate
 
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)launchOptions {
+    [HASafeDiagnostics record:HASafeDiagnosticEventLaunch code:0];
     [HALog logStartup:@"didFinishLaunching START"];
 
     // Log app version and build number for diagnostics
@@ -101,13 +103,25 @@
     [HALog logStartup:@"NSUserDefaults read BEGIN"];
     NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
 
-    if ([defaults boolForKey:@"HAClearCredentials"]) {
+    BOOL allowTestCredentialOverrides = YES;
+#ifndef DEBUG
+    if ([[NSBundle mainBundle].bundleIdentifier isEqualToString:@"com.hadashboard.ipadtest"]) {
+        allowTestCredentialOverrides = NO;
+        // Never bootstrap credentials or force logout from launch arguments or
+        // persisted defaults in the installed test build. Old defaults keys
+        // are removed; the argument domain is ignored, not used as fallback.
+        [defaults removeObjectForKey:@"HAClearCredentials"];
+        [defaults removeObjectForKey:@"HAServerURL"];
+        [defaults removeObjectForKey:@"HAAccessToken"];
+    }
+#endif
+    if (allowTestCredentialOverrides && [defaults boolForKey:@"HAClearCredentials"]) {
         [HALog logStartup:@"HAClearCredentials=YES — wiping keychain"];
         [[HAAuthManager sharedManager] clearCredentials];
     }
 
-    NSString *bootURL = [defaults stringForKey:@"HAServerURL"];
-    NSString *bootToken = [defaults stringForKey:@"HAAccessToken"];
+    NSString *bootURL = allowTestCredentialOverrides ? [defaults stringForKey:@"HAServerURL"] : nil;
+    NSString *bootToken = allowTestCredentialOverrides ? [defaults stringForKey:@"HAAccessToken"] : nil;
     HALogI(@"startup", @"NSUserDefaults read END (url=%@, token=%@)",
         bootURL.length > 0 ? @"YES" : @"NO",
         bootToken.length > 0 ? @"YES" : @"NO");
@@ -275,6 +289,7 @@
 }
 
 - (void)resumeForegroundServices {
+    [HASafeDiagnostics record:HASafeDiagnosticEventActive code:0];
     if ([[HAAuthManager sharedManager] isConfigured]) {
         [[HAConnectionManager sharedManager] connect];
         [[HADeviceIntegrationManager sharedManager] start];
@@ -309,6 +324,7 @@
 }
 
 - (void)suspendForegroundServices {
+    [HASafeDiagnostics record:HASafeDiagnosticEventInactive code:0];
     [[HAPerfMonitor sharedMonitor] stop];
     // Flush entity state cache to disk synchronously before disconnect. This
     // is also triggered automatically by HAEntityStateCache's own
@@ -330,6 +346,27 @@
             });
         }
     }
+}
+
+- (void)applicationDidEnterBackground:(UIApplication *)application {
+    (void)application;
+    [HASafeDiagnostics record:HASafeDiagnosticEventBackground code:0];
+}
+
+- (void)applicationWillTerminate:(UIApplication *)application {
+    (void)application;
+    // iOS is not required to deliver this callback after a force quit.
+    [HASafeDiagnostics record:HASafeDiagnosticEventTerminate code:0];
+}
+
+- (void)applicationProtectedDataDidBecomeAvailable:(UIApplication *)application {
+    (void)application;
+    [HASafeDiagnostics record:HASafeDiagnosticEventProtectedDataAvailable code:0];
+}
+
+- (void)applicationProtectedDataWillBecomeUnavailable:(UIApplication *)application {
+    (void)application;
+    [HASafeDiagnostics record:HASafeDiagnosticEventProtectedDataUnavailable code:0];
 }
 
 @end

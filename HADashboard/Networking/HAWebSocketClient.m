@@ -1,5 +1,6 @@
 #import "HAWebSocketClient.h"
 #import "HALog.h"
+#import "HASafeDiagnostics.h"
 #import "HAAuthManager.h"
 #import "SRWebSocket.h"
 
@@ -153,6 +154,7 @@
     }
 
     if ([type isEqualToString:@"auth_ok"]) {
+        [HASafeDiagnostics record:HASafeDiagnosticEventWebSocketAuthorized code:0];
         self.authenticated = YES;
         NSString *haVersion = message[@"ha_version"];
         if (haVersion) {
@@ -165,6 +167,7 @@
     }
 
     if ([type isEqualToString:@"auth_invalid"]) {
+        [HASafeDiagnostics record:HASafeDiagnosticEventWebSocketAuthRejected code:0];
         HALogW(@"conn", @"auth_invalid — attempting token refresh");
         [self disconnect];
         [[HAAuthManager sharedManager] handleAuthFailureWithCompletion:^(NSString *newToken, NSError *refreshError) {
@@ -191,6 +194,7 @@
 #pragma mark - SRWebSocketDelegate
 
 - (void)webSocketDidOpen:(SRWebSocket *)webSocket {
+    [HASafeDiagnostics record:HASafeDiagnosticEventWebSocketOpen code:0];
     self.connected = YES;
     dispatch_async(dispatch_get_main_queue(), ^{
         [self.delegate webSocketClientDidConnect:self];
@@ -218,6 +222,8 @@
 }
 
 - (void)webSocket:(SRWebSocket *)webSocket didFailWithError:(NSError *)error {
+    BOOL urlError = [error.domain isEqualToString:NSURLErrorDomain];
+    [HASafeDiagnostics record:HASafeDiagnosticEventWebSocketFailure code:urlError ? error.code : 0];
     self.connected = NO;
     self.authenticated = NO;
     dispatch_async(dispatch_get_main_queue(), ^{
@@ -227,6 +233,7 @@
 
 - (void)webSocket:(SRWebSocket *)webSocket didCloseWithCode:(NSInteger)code
            reason:(NSString *)reason wasClean:(BOOL)wasClean {
+    [HASafeDiagnostics record:HASafeDiagnosticEventWebSocketClose code:code];
     self.connected = NO;
     self.authenticated = NO;
 

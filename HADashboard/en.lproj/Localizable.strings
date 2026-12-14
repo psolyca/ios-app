@@ -1040,3 +1040,5 @@
 "settings.diagnostics.title" = "Diagnostics";
 
 "settings.display.stream_quality" = "Camera stream quality";
+"settings.diagnostics.empty" = "No local diagnostic records yet.";
+"settings.diagnostics.clear" = "Clear local diagnostic records?";

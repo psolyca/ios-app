@@ -1,5 +1,6 @@
 #import "HAAppSceneDelegate.h"
 #import "HAAppDelegate.h"
+#import "HASafeDiagnostics.h"
 
 @implementation HAAppSceneDelegate
 
@@ -30,6 +31,11 @@
     (void)scene;
     HAAppDelegate *appDelegate = (HAAppDelegate *)[UIApplication sharedApplication].delegate;
     [appDelegate suspendForegroundServices];
+}
+
+- (void)sceneDidEnterBackground:(UIScene *)scene {
+    (void)scene;
+    [HASafeDiagnostics record:HASafeDiagnosticEventBackground code:0];
 }
 
 @end

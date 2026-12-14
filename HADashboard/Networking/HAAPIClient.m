@@ -1,4 +1,5 @@
 #import "HAAPIClient.h"
+#import "HASafeDiagnostics.h"
 #import "HAAuthManager.h"
 #import "NSMutableURLRequest+HAHelpers.h"
 #import "HAURLSessionRedirectGuard.h"
@@ -201,6 +202,10 @@ static NSError *HACrossOriginAPIPathError(void) {
         completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
             if (self.isCancelled) return;
             if (error) {
+                BOOL urlError = [error.domain isEqualToString:NSURLErrorDomain];
+                if (!urlError || error.code != NSURLErrorCancelled) {
+                    [HASafeDiagnostics record:HASafeDiagnosticEventNetworkFailure code:urlError ? error.code : 0];
+                }
                 dispatch_async(dispatch_get_main_queue(), ^{
                     if (completion) completion(nil, error);
                 });
@@ -209,6 +214,10 @@ static NSError *HACrossOriginAPIPathError(void) {
 
             NSHTTPURLResponse *httpResponse = (NSHTTPURLResponse *)response;
             NSInteger statusCode = httpResponse.statusCode;
+            if (statusCode < 200 || statusCode >= 300) {
+                [HASafeDiagnostics record:HASafeDiagnosticEventNetworkHTTPFailure code:statusCode];
+            }
+
 
             if (statusCode == 401) {
                 if (!self.isRetrying401) {
@@ -275,12 +284,20 @@ static NSError *HACrossOriginAPIPathError(void) {
         completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
             if (self.isCancelled) return;
             if (error) {
+                BOOL urlError = [error.domain isEqualToString:NSURLErrorDomain];
+                if (!urlError || error.code != NSURLErrorCancelled) {
+                    [HASafeDiagnostics record:HASafeDiagnosticEventNetworkFailure code:urlError ? error.code : 0];
+                }
                 ha_dispatchMainCompletion(completion, nil, error);
                 return;
             }
 
             NSHTTPURLResponse *httpResponse = (NSHTTPURLResponse *)response;
             NSInteger statusCode = httpResponse.statusCode;
+            if (statusCode < 200 || statusCode >= 300) {
+                [HASafeDiagnostics record:HASafeDiagnosticEventNetworkHTTPFailure code:statusCode];
+            }
+
             if (statusCode == 401 && !self.isRetrying401) {
                 self.isRetrying401 = YES;
                 [[HAAuthManager sharedManager] handleAuthFailureWithCompletion:^(NSString *newToken, NSError *refreshError) {

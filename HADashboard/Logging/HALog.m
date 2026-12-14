@@ -25,6 +25,11 @@ static BOOL _fileLoggingEnabled = YES;
 static BOOL _consoleLoggingEnabled = YES;
 static BOOL _initialized = NO;
 
+// The installed test bundle uses bounded structured diagnostics instead.
+static BOOL HALegacyLogAllowed(void) {
+    return ![[NSBundle mainBundle].bundleIdentifier isEqualToString:@"com.hadashboard.ipadtest"];
+}
+
 // Startup profiling state (absorbed from HAStartupLog)
 static uint64_t _processStartTime = 0;
 static mach_timebase_info_data_t _timebase;
@@ -54,7 +59,11 @@ static NSDate *_initDate = nil;
     _consoleLoggingEnabled = NO;
 #endif
 
-    [self _openLogFile];
+    if (HALegacyLogAllowed()) [self _openLogFile];
+    else {
+        _fileLoggingEnabled = NO;
+        _consoleLoggingEnabled = NO;
+    }
     _initialized = YES;
 }
 
@@ -128,6 +137,7 @@ static NSDate *_initDate = nil;
 
 + (void)logStartup:(NSString *)message {
     if (!_initialized) [self initialize];
+    if (!_fileLoggingEnabled && !_consoleLoggingEnabled) return;
 
     uint64_t elapsed = mach_absolute_time() - _processStartTime;
     double ms = (double)elapsed * (double)_timebase.numer
@@ -154,11 +164,11 @@ static NSDate *_initDate = nil;
 }
 
 + (void)setFileLoggingEnabled:(BOOL)enabled {
-    _fileLoggingEnabled = enabled;
+    _fileLoggingEnabled = enabled && HALegacyLogAllowed();
 }
 
 + (void)setConsoleLoggingEnabled:(BOOL)enabled {
-    _consoleLoggingEnabled = enabled;
+    _consoleLoggingEnabled = enabled && HALegacyLogAllowed();
 }
 
 + (NSString *)currentLogFilePath {
@@ -182,6 +192,7 @@ static NSDate *_initDate = nil;
 }
 
 + (void)clearLogs {
+    if (!HALegacyLogAllowed()) return;
     @synchronized(self) {
         @try {
             [_fileHandle synchronizeFile];
@@ -204,6 +215,7 @@ static NSDate *_initDate = nil;
            format:(NSString *)fmt
              args:(va_list)args {
     if (!_initialized) [self initialize];
+    if (!_fileLoggingEnabled && !_consoleLoggingEnabled) return;
 
     NSString *message = [[NSString alloc] initWithFormat:fmt arguments:args];
 
@@ -325,6 +337,7 @@ static void _HACrashSignalHandler(int sig) {
 }
 
 + (void)installCrashHandler {
+    if (!HALegacyLogAllowed()) return;
     // Ensure log file is open
     if (!_initialized) [self initialize];
 
@@ -344,6 +357,7 @@ static void _HACrashSignalHandler(int sig) {
 }
 
 + (void)logCrashMessage:(NSString *)message {
+    if (!HALegacyLogAllowed()) return;
     // Best-effort write directly to the file handle.
     // We're in a crash context so keep it minimal.
     @synchronized(self) {

@@ -1012,3 +1012,5 @@
 "settings.diagnostics.title" = "Diagnostic";
 
 "settings.display.stream_quality" = "Qualité du flux caméra";
+"settings.diagnostics.empty" = "Aucun événement de diagnostic local pour le moment.";
+"settings.diagnostics.clear" = "Effacer le journal de diagnostic local ?";
