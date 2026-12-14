@@ -1036,3 +1036,7 @@
 "settings.display.delete" = "Delete";
 "settings.display.save" = "Save";
 "settings.display.invalid" = "Invalid interval";
+
+"settings.diagnostics.title" = "Diagnostics";
+
+"settings.display.stream_quality" = "Camera stream quality";

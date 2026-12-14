@@ -1008,3 +1008,7 @@
 "settings.display.delete" = "Supprimer";
 "settings.display.save" = "Enregistrer";
 "settings.display.invalid" = "Plage horaire non valide";
+
+"settings.diagnostics.title" = "Diagnostic";
+
+"settings.display.stream_quality" = "Qualité du flux caméra";

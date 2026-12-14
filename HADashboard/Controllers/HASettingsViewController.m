@@ -47,7 +47,9 @@ static NSInteger HAParseDisplayTime(NSString *text, BOOL end) {
     [super viewDidLoad];
     self.title = HALocalizedString(@"settings.display.behavior", @"Display behavior settings screen title.");
     self.tableView.backgroundColor = [HATheme backgroundColor];
-    self.tableView.rowHeight = 50;
+    self.tableView.rowHeight = UITableViewAutomaticDimension;
+    self.tableView.estimatedRowHeight = 56;
+    self.tableView.separatorColor = [HATheme controlBorderColor];
 }
 
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView {
@@ -86,7 +88,10 @@ static NSInteger HAParseDisplayTime(NSString *text, BOOL end) {
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
-    UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleValue1 reuseIdentifier:nil];
+    UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
+    cell.textLabel.numberOfLines = 0;
+    cell.detailTextLabel.numberOfLines = 0;
+    cell.tintColor = [HATheme accentColor];
     cell.backgroundColor = [HATheme controlBackgroundColor];
     cell.textLabel.textColor = [HATheme primaryTextColor];
     cell.detailTextLabel.textColor = [HATheme secondaryTextColor];
@@ -131,6 +136,18 @@ static NSInteger HAParseDisplayTime(NSString *text, BOOL end) {
     return cell;
 }
 
+- (void)tableView:(UITableView *)tableView willDisplayHeaderView:(UIView *)view forSection:(NSInteger)section {
+    if ([view isKindOfClass:[UITableViewHeaderFooterView class]]) {
+        ((UITableViewHeaderFooterView *)view).textLabel.textColor = [HATheme primaryTextColor];
+    }
+}
+
+- (void)tableView:(UITableView *)tableView willDisplayFooterView:(UIView *)view forSection:(NSInteger)section {
+    if ([view isKindOfClass:[UITableViewHeaderFooterView class]]) {
+        ((UITableViewHeaderFooterView *)view).textLabel.textColor = [HATheme secondaryTextColor];
+    }
+}
+
 - (void)blackChanged:(UISwitch *)toggle { [HADisplayPreferences setBlackOverlay:toggle.isOn]; }
 
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
@@ -167,7 +184,12 @@ static NSInteger HAParseDisplayTime(NSString *text, BOOL end) {
     [slider addTarget:self action:@selector(levelChanged:) forControlEvents:UIControlEventValueChanged];
     [slider addTarget:self action:@selector(commitLevel:) forControlEvents:(UIControlEventTouchUpInside | UIControlEventTouchUpOutside | UIControlEventTouchCancel)];
     value.tag = 100;
-    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[value, slider]];
+    UILabel *caption = [[UILabel alloc] initWithFrame:CGRectZero];
+    caption.text = editor.title;
+    caption.textAlignment = NSTextAlignmentCenter;
+    caption.textColor = [HATheme primaryTextColor];
+    caption.numberOfLines = 0;
+    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[caption, value, slider]];
     stack.axis = UILayoutConstraintAxisVertical;
     stack.spacing = 20;
     stack.translatesAutoresizingMaskIntoConstraints = NO;
@@ -288,6 +310,7 @@ static NSString *const kDeviceNameOverride    = @"ha_device_name_override";
 @property (nonatomic, strong) UILabel *appearanceSectionHeader;
 @property (nonatomic, strong) UILabel *displaySectionHeader;
 @property (nonatomic, strong) UIButton *displayBehaviorButton;
+@property (nonatomic, strong) UIButton *diagnosticsButton;
 @property (nonatomic, strong) UILabel *aboutSectionHeader;
 
 // Theme
@@ -419,9 +442,42 @@ static NSString *const kDeviceNameOverride    = @"ha_device_name_override";
         [scrollView.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
     ]];
 
+    // Make content width explicit before fixing the centered column width.
+    // In particular, a zero-frame row must never define the scroll content width.
+    UIView *content = [[UIView alloc] init];
+    content.translatesAutoresizingMaskIntoConstraints = NO;
+    [scrollView addSubview:content];
+    if (@available(iOS 11.0, *)) {
+        UILayoutGuide *edges = scrollView.contentLayoutGuide;
+        [NSLayoutConstraint activateConstraints:@[
+            [content.topAnchor constraintEqualToAnchor:edges.topAnchor],
+            [content.bottomAnchor constraintEqualToAnchor:edges.bottomAnchor],
+            [content.leadingAnchor constraintEqualToAnchor:edges.leadingAnchor],
+            [content.trailingAnchor constraintEqualToAnchor:edges.trailingAnchor],
+            [content.widthAnchor constraintEqualToAnchor:scrollView.frameLayoutGuide.widthAnchor],
+        ]];
+    } else {
+        [NSLayoutConstraint activateConstraints:@[
+            [content.topAnchor constraintEqualToAnchor:scrollView.topAnchor],
+            [content.bottomAnchor constraintEqualToAnchor:scrollView.bottomAnchor],
+            [content.leadingAnchor constraintEqualToAnchor:scrollView.leadingAnchor],
+            [content.trailingAnchor constraintEqualToAnchor:scrollView.trailingAnchor],
+            [content.widthAnchor constraintEqualToAnchor:scrollView.widthAnchor],
+        ]];
+    }
+
     UIView *container = [[UIView alloc] init];
     container.translatesAutoresizingMaskIntoConstraints = NO;
-    [scrollView addSubview:container];
+    [content addSubview:container];
+    NSLayoutConstraint *preferredWidth = [container.widthAnchor constraintEqualToAnchor:content.widthAnchor constant:-2.0 * padding];
+    preferredWidth.priority = UILayoutPriorityRequired - 1;
+    [NSLayoutConstraint activateConstraints:@[
+        preferredWidth,
+        [container.widthAnchor constraintLessThanOrEqualToConstant:maxWidth],
+        [container.centerXAnchor constraintEqualToAnchor:content.centerXAnchor],
+        [container.topAnchor constraintEqualToAnchor:content.topAnchor constant:24],
+        [container.bottomAnchor constraintEqualToAnchor:content.bottomAnchor constant:-padding],
+    ]];
 
     // ── CONNECTION section ─────────────────────────────────────────────
     self.connectionSectionHeader = [self createSectionHeaderWithText:HALocalizedString(@"settings.section.connection.title", @"All-caps section header in Settings, above connection summary.")];
@@ -624,15 +680,11 @@ static NSString *const kDeviceNameOverride    = @"ha_device_name_override";
     self.proximityWakeSection.alpha = kioskOn ? 1.0 : 0.4;
     self.proximityWakeSwitch = proxWakeSw;
     [container addSubview:self.proximityWakeSection];
-    self.displayBehaviorButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    [self.displayBehaviorButton setTitle:HALocalizedString(@"settings.display.behavior", @"Display behavior settings screen title.") forState:UIControlStateNormal];
-    self.displayBehaviorButton.backgroundColor = [HATheme controlBackgroundColor];
-    self.displayBehaviorButton.layer.cornerRadius = 10;
+    self.displayBehaviorButton = [self settingsActionButton:HALocalizedString(@"settings.display.behavior", @"Display behavior settings screen title.")
+        action:@selector(openDisplayBehavior)];
+    self.displayBehaviorButton.accessibilityIdentifier = @"settings.displayBehavior";
     self.displayBehaviorButton.enabled = kioskOn;
-    self.displayBehaviorButton.alpha = kioskOn ? 1 : 0.4;
-    [self.displayBehaviorButton addTarget:self action:@selector(openDisplayBehavior) forControlEvents:UIControlEventTouchUpInside];
     [container addSubview:self.displayBehaviorButton];
-
 
     // Demo mode
     UISwitch *demoSw = nil;
@@ -704,6 +756,12 @@ static NSString *const kDeviceNameOverride    = @"ha_device_name_override";
     self.aboutSection = [self createAboutSection];
     [container addSubview:self.aboutSection];
 
+    self.diagnosticsButton = [self settingsActionButton:HALocalizedString(@"settings.diagnostics.title", @"Local diagnostic journal button.")
+        action:@selector(openDiagnostics)];
+    self.diagnosticsButton.accessibilityIdentifier = @"settings.diagnostics";
+    self.diagnosticsButton.enabled = NSClassFromString(@"HADiagnosticsViewController") != Nil;
+    [container addSubview:self.diagnosticsButton];
+
     // ── DEVELOPER section (placeholder for future options, hidden) ────
     self.developerSectionHeader = [self createSectionHeaderWithText:HALocalizedString(@"settings.section.developer.title", @"All-caps section header in Settings, hidden unless developer mode is unlocked.")];
     self.developerSectionHeader.hidden = ![HATheme isDeveloperMode];
@@ -743,23 +801,26 @@ static NSString *const kDeviceNameOverride    = @"ha_device_name_override";
         streamRow.spacing = 6;
         streamRow.translatesAutoresizingMaskIntoConstraints = NO;
 
-        // Verbose logging toggle
-        UISwitch *verboseSw;
-        UIView *verboseRow = [self createToggleSection:HALocalizedString(@"settings.dev.verbose_logging.title", @"Toggle row title in Settings > Developer (hidden section).")
-            helpText:HALocalizedString(@"settings.dev.verbose_logging.help", @"Help text under the \"Verbose Logging\" developer toggle in Settings.")
-            isOn:([HALog minLevel] == HALogLevelDebug)
-            target:self action:@selector(verboseLoggingToggled:)
-            switchOut:&verboseSw];
+        NSMutableArray<UIView *> *debugControls = [NSMutableArray arrayWithArray:@[blurRow, perfRow, streamRow]];
+        if (![[NSBundle mainBundle].bundleIdentifier isEqualToString:@"com.hadashboard.ipadtest"]) {
+            // Verbose logging toggle
+            UISwitch *verboseSw;
+            UIView *verboseRow = [self createToggleSection:HALocalizedString(@"settings.dev.verbose_logging.title", @"Toggle row title in Settings > Developer (hidden section).")
+                helpText:HALocalizedString(@"settings.dev.verbose_logging.help", @"Help text under the \"Verbose Logging\" developer toggle in Settings.")
+                isOn:([HALog minLevel] == HALogLevelDebug)
+                target:self action:@selector(verboseLoggingToggled:)
+                switchOut:&verboseSw];
 
-        // Export logs button
-        UIButton *exportBtn = [UIButton buttonWithType:UIButtonTypeSystem];
-        [exportBtn setTitle:HALocalizedString(@"settings.dev.export_logs", @"Button in Settings > Developer (hidden section).") forState:UIControlStateNormal];
-        exportBtn.titleLabel.font = [UIFont systemFontOfSize:16];
-        exportBtn.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeft;
-        exportBtn.translatesAutoresizingMaskIntoConstraints = NO;
-        [exportBtn addTarget:self action:@selector(exportLogsTapped) forControlEvents:UIControlEventTouchUpInside];
-
-        UIStackView *devStack = [[UIStackView alloc] initWithArrangedSubviews:@[blurRow, perfRow, streamRow, verboseRow, exportBtn]];
+            // Export logs button
+            UIButton *exportBtn = [UIButton buttonWithType:UIButtonTypeSystem];
+            [exportBtn setTitle:HALocalizedString(@"settings.dev.export_logs", @"Button in Settings > Developer (hidden section).") forState:UIControlStateNormal];
+            exportBtn.titleLabel.font = [UIFont systemFontOfSize:16];
+            exportBtn.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeft;
+            exportBtn.translatesAutoresizingMaskIntoConstraints = NO;
+            [exportBtn addTarget:self action:@selector(exportLogsTapped) forControlEvents:UIControlEventTouchUpInside];
+            [debugControls addObjectsFromArray:@[verboseRow, exportBtn]];
+        }
+        UIStackView *devStack = [[UIStackView alloc] initWithArrangedSubviews:debugControls];
         devStack.axis = UILayoutConstraintAxisVertical;
         devStack.spacing = 12;
         devStack.translatesAutoresizingMaskIntoConstraints = NO;
@@ -800,6 +861,7 @@ static NSString *const kDeviceNameOverride    = @"ha_device_name_override";
         @"intSec":    self.integrationSection,
         @"aboutHdr":  self.aboutSectionHeader,
         @"about":     self.aboutSection,
+        @"diagnostics": self.diagnosticsButton,
         @"devHdr":    self.developerSectionHeader,
         @"dev":       self.developerSection,
         @"logout":    self.logoutButton,
@@ -807,7 +869,7 @@ static NSString *const kDeviceNameOverride    = @"ha_device_name_override";
     NSDictionary *metrics = @{@"p": @16, @"sh": @32, @"hg": @10, @"fh": @44};
 
     [container addConstraints:[NSLayoutConstraint constraintsWithVisualFormat:
-        @"V:|[connHdr]-hg-[connRow]-sh-[appHdr]-hg-[themeStack]-sh-[langHdr]-hg-[langSec]-sh-[dispHdr]-hg-[kiosk]-p-[proxWake]-p-[displayBehavior(fh)]-p-[demo]-p-[autoReload]-p-[camMute]-p-[unsupCards]-p-[liveStream]-p-[clrCache(fh)]-sh-[intHdr]-hg-[intSec]-sh-[aboutHdr]-hg-[about]-sh-[devHdr]-hg-[dev]-sh-[logout(fh)]|"
+        @"V:|[connHdr]-hg-[connRow]-sh-[appHdr]-hg-[themeStack]-sh-[langHdr]-hg-[langSec]-sh-[dispHdr]-hg-[kiosk]-p-[proxWake]-p-[displayBehavior(fh)]-p-[demo]-p-[autoReload]-p-[camMute]-p-[unsupCards]-p-[liveStream]-p-[clrCache(fh)]-sh-[intHdr]-hg-[intSec]-sh-[aboutHdr]-hg-[about]-p-[diagnostics(fh)]-sh-[devHdr]-hg-[dev]-sh-[logout(fh)]|"
         options:0 metrics:metrics views:views]];
 
     for (NSString *name in views) {
@@ -818,21 +880,7 @@ static NSString *const kDeviceNameOverride    = @"ha_device_name_override";
             relatedBy:NSLayoutRelationEqual toItem:container attribute:NSLayoutAttributeTrailing multiplier:1 constant:0]];
     }
 
-    // ScrollView content constraints
-    [scrollView addConstraint:[NSLayoutConstraint constraintWithItem:container attribute:NSLayoutAttributeTop
-        relatedBy:NSLayoutRelationEqual toItem:scrollView attribute:NSLayoutAttributeTop multiplier:1 constant:24]];
-    [scrollView addConstraint:[NSLayoutConstraint constraintWithItem:container attribute:NSLayoutAttributeBottom
-        relatedBy:NSLayoutRelationEqual toItem:scrollView attribute:NSLayoutAttributeBottom multiplier:1 constant:-padding]];
 
-    // Horizontal: centered with max width
-    [self.view addConstraint:[NSLayoutConstraint constraintWithItem:container attribute:NSLayoutAttributeLeading
-        relatedBy:NSLayoutRelationGreaterThanOrEqual toItem:self.view attribute:NSLayoutAttributeLeading multiplier:1 constant:padding]];
-    [self.view addConstraint:[NSLayoutConstraint constraintWithItem:container attribute:NSLayoutAttributeTrailing
-        relatedBy:NSLayoutRelationLessThanOrEqual toItem:self.view attribute:NSLayoutAttributeTrailing multiplier:1 constant:-padding]];
-    [self.view addConstraint:[NSLayoutConstraint constraintWithItem:container attribute:NSLayoutAttributeCenterX
-        relatedBy:NSLayoutRelationEqual toItem:self.view attribute:NSLayoutAttributeCenterX multiplier:1 constant:0]];
-    [container addConstraint:[NSLayoutConstraint constraintWithItem:container attribute:NSLayoutAttributeWidth
-        relatedBy:NSLayoutRelationLessThanOrEqual toItem:nil attribute:NSLayoutAttributeNotAnAttribute multiplier:1 constant:maxWidth]];
 }
 
 - (UIView *)createLiveStreamingSection {
@@ -870,6 +918,7 @@ static NSString *const kDeviceNameOverride    = @"ha_device_name_override";
     [section addSubview:self.liveStreamingQualityLabel];
 
     self.liveStreamingQualitySlider = [[UISlider alloc] init];
+    self.liveStreamingQualitySlider.accessibilityLabel = HALocalizedString(@"settings.display.stream_quality", @"Camera stream quality slider accessibility label.");
     self.liveStreamingQualitySlider.minimumValue = 0.0f;
     self.liveStreamingQualitySlider.maximumValue = 1.0f;
     self.liveStreamingQualitySlider.value = manager.qualityScale;
@@ -901,6 +950,7 @@ static NSString *const kDeviceNameOverride    = @"ha_device_name_override";
     [NSLayoutConstraint activateConstraints:@[
         [title.topAnchor constraintEqualToAnchor:section.topAnchor],
         [title.leadingAnchor constraintEqualToAnchor:section.leadingAnchor],
+        [title.trailingAnchor constraintLessThanOrEqualToAnchor:self.liveStreamingSwitch.leadingAnchor constant:-12],
         [self.liveStreamingSwitch.trailingAnchor constraintEqualToAnchor:section.trailingAnchor],
         [self.liveStreamingSwitch.centerYAnchor constraintEqualToAnchor:title.centerYAnchor],
         [self.liveStreamingCameraSegment.topAnchor constraintEqualToAnchor:title.bottomAnchor constant:self.liveStreamingCameraSegment.hidden ? 0 : 8],
@@ -1263,6 +1313,7 @@ static NSString *const kDeviceNameOverride    = @"ha_device_name_override";
 
     UILabel *label = [[UILabel alloc] init];
     label.text = title;
+    label.numberOfLines = 0;
     label.font = [UIFont systemFontOfSize:16];
     label.textColor = [HATheme primaryTextColor];
     label.translatesAutoresizingMaskIntoConstraints = NO;
@@ -1270,6 +1321,7 @@ static NSString *const kDeviceNameOverride    = @"ha_device_name_override";
 
     UISwitch *sw = [[HASwitch alloc] init];
     sw.on = isOn;
+    sw.accessibilityLabel = title;
     sw.onTintColor = [HATheme switchTintColor];
     [sw addTarget:target action:action forControlEvents:UIControlEventValueChanged];
     sw.translatesAutoresizingMaskIntoConstraints = NO;
@@ -1284,12 +1336,17 @@ static NSString *const kDeviceNameOverride    = @"ha_device_name_override";
     help.translatesAutoresizingMaskIntoConstraints = NO;
     [section addSubview:help];
 
+    NSLayoutConstraint *helpSpacing = [help.topAnchor constraintEqualToAnchor:sw.bottomAnchor constant:8];
+    helpSpacing.priority = UILayoutPriorityDefaultLow;
     [NSLayoutConstraint activateConstraints:@[
         [label.topAnchor constraintEqualToAnchor:section.topAnchor],
         [label.leadingAnchor constraintEqualToAnchor:section.leadingAnchor],
+        [label.trailingAnchor constraintLessThanOrEqualToAnchor:sw.leadingAnchor constant:-12],
         [sw.trailingAnchor constraintEqualToAnchor:section.trailingAnchor],
-        [sw.centerYAnchor constraintEqualToAnchor:label.centerYAnchor],
-        [help.topAnchor constraintEqualToAnchor:label.bottomAnchor constant:8],
+        [sw.topAnchor constraintEqualToAnchor:section.topAnchor],
+        [help.topAnchor constraintGreaterThanOrEqualToAnchor:label.bottomAnchor constant:8],
+        [help.topAnchor constraintGreaterThanOrEqualToAnchor:sw.bottomAnchor constant:8],
+        helpSpacing,
         [help.leadingAnchor constraintEqualToAnchor:section.leadingAnchor],
         [help.trailingAnchor constraintEqualToAnchor:section.trailingAnchor],
         [help.bottomAnchor constraintEqualToAnchor:section.bottomAnchor],
@@ -1329,6 +1386,7 @@ static NSString *const kDeviceNameOverride    = @"ha_device_name_override";
     [NSLayoutConstraint activateConstraints:@[
         [regLabel.topAnchor constraintEqualToAnchor:regRow.topAnchor],
         [regLabel.leadingAnchor constraintEqualToAnchor:regRow.leadingAnchor],
+        [regLabel.trailingAnchor constraintLessThanOrEqualToAnchor:self.registrationSwitch.leadingAnchor constant:-12],
         [regLabel.bottomAnchor constraintEqualToAnchor:regRow.bottomAnchor],
         [self.registrationSwitch.trailingAnchor constraintEqualToAnchor:regRow.trailingAnchor],
         [self.registrationSwitch.centerYAnchor constraintEqualToAnchor:regLabel.centerYAnchor],
@@ -1661,6 +1719,32 @@ static NSString *const kDeviceNameOverride    = @"ha_device_name_override";
 
 #pragma mark - Toggle Actions
 
+- (void)updateSettingsActionColors:(UIButton *)button {
+    button.backgroundColor = [HATheme controlBackgroundColor];
+    [button setTitleColor:[HATheme primaryTextColor] forState:UIControlStateNormal];
+    [button setTitleColor:[HATheme secondaryTextColor] forState:UIControlStateDisabled];
+}
+
+- (UIButton *)settingsActionButton:(NSString *)title action:(SEL)action {
+    UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
+    button.translatesAutoresizingMaskIntoConstraints = NO;
+    button.titleLabel.font = [UIFont systemFontOfSize:16 weight:UIFontWeightMedium];
+    button.titleLabel.adjustsFontSizeToFitWidth = YES;
+    button.titleLabel.minimumScaleFactor = 0.8;
+    button.layer.cornerRadius = 10;
+    button.contentEdgeInsets = UIEdgeInsetsMake(0, 12, 0, 12);
+    [button setTitle:title forState:UIControlStateNormal];
+    [self updateSettingsActionColors:button];
+    [button addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
+    return button;
+}
+
+- (void)openDiagnostics {
+    Class controllerClass = NSClassFromString(@"HADiagnosticsViewController");
+    if (![controllerClass isSubclassOfClass:[UIViewController class]]) return;
+    [self.navigationController pushViewController:[controllerClass new] animated:YES];
+}
+
 - (void)openDisplayBehavior {
     HADisplaySettingsController *controller = [[HADisplaySettingsController alloc] initWithStyle:UITableViewStyleGrouped];
     [self.navigationController pushViewController:controller animated:YES];
@@ -1671,7 +1755,6 @@ static NSString *const kDeviceNameOverride    = @"ha_device_name_override";
     // Enable/disable the dependent wake-on-touch sub-setting
     self.proximityWakeSwitch.enabled = sender.isOn;
     self.displayBehaviorButton.enabled = sender.isOn;
-    self.displayBehaviorButton.alpha = sender.isOn ? 1 : 0.4;
     [UIView animateWithDuration:0.2 animations:^{
         self.proximityWakeSection.alpha = sender.isOn ? 1.0 : 0.4;
     }];
@@ -1838,6 +1921,8 @@ static NSString *const kDeviceNameOverride    = @"ha_device_name_override";
 - (void)refreshThemeColors {
     self.view.backgroundColor = [HATheme backgroundColor];
     self.connectionRow.backgroundColor = [HATheme controlBackgroundColor];
+    [self updateSettingsActionColors:self.displayBehaviorButton];
+    [self updateSettingsActionColors:self.diagnosticsButton];
     [self updateGradientPreview];
 
     // Navigation bar (iOS 9-12 needs manual styling)
