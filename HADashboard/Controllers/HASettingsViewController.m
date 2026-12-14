@@ -20,6 +20,7 @@
 #import "HARTSPCredentialManager.h"
 #import "HALovelaceParser.h"
 #import "HAProximityWakeController.h"
+#import "HASafeDiagnostics.h"
 #include <math.h>
 
 
@@ -759,7 +760,6 @@ static NSString *const kDeviceNameOverride    = @"ha_device_name_override";
     self.diagnosticsButton = [self settingsActionButton:HALocalizedString(@"settings.diagnostics.title", @"Local diagnostic journal button.")
         action:@selector(openDiagnostics)];
     self.diagnosticsButton.accessibilityIdentifier = @"settings.diagnostics";
-    self.diagnosticsButton.enabled = NSClassFromString(@"HADiagnosticsViewController") != Nil;
     [container addSubview:self.diagnosticsButton];
 
     // ── DEVELOPER section (placeholder for future options, hidden) ────
@@ -1740,9 +1740,8 @@ static NSString *const kDeviceNameOverride    = @"ha_device_name_override";
 }
 
 - (void)openDiagnostics {
-    Class controllerClass = NSClassFromString(@"HADiagnosticsViewController");
-    if (![controllerClass isSubclassOfClass:[UIViewController class]]) return;
-    [self.navigationController pushViewController:[controllerClass new] animated:YES];
+    HADiagnosticsViewController *controller = [[HADiagnosticsViewController alloc] init];
+    [self.navigationController pushViewController:controller animated:YES];
 }
 
 - (void)openDisplayBehavior {

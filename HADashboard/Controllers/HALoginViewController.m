@@ -8,6 +8,7 @@
 #import "HATheme.h"
 #import "HASwitch.h"
 #import "HALog.h"
+#import "HASafeDiagnostics.h"
 
 @interface HALoginViewController () <HAConnectionFormDelegate>
 @property (nonatomic, strong) HAConnectionFormView *connectionForm;
@@ -221,7 +222,16 @@
         [self.demoSwitch.centerYAnchor constraintEqualToAnchor:demoLabel.centerYAnchor],
     ]];
 
-    // ── Column vertical layout: icon → card → demo ─────────────────────
+    UIButton *diagnostics = [UIButton buttonWithType:UIButtonTypeSystem];
+    diagnostics.translatesAutoresizingMaskIntoConstraints = NO;
+    diagnostics.accessibilityIdentifier = @"login.diagnostics";
+    [diagnostics setTitle:HALocalizedString(@"settings.diagnostics.title", @"Local diagnostic journal button.")
+                 forState:UIControlStateNormal];
+    [diagnostics setTitleColor:[HATheme primaryTextColor] forState:UIControlStateNormal];
+    [diagnostics addTarget:self action:@selector(openLocalDiagnostics) forControlEvents:UIControlEventTouchUpInside];
+    [column addSubview:diagnostics];
+
+    // ── Column vertical layout: icon → card → demo → diagnostics ─────────
     [NSLayoutConstraint activateConstraints:@[
         [iconView.topAnchor constraintEqualToAnchor:column.topAnchor],
         [iconView.centerXAnchor constraintEqualToAnchor:column.centerXAnchor],
@@ -233,7 +243,11 @@
         [demoRow.topAnchor constraintEqualToAnchor:self.cardView.bottomAnchor constant:24],
         [demoRow.leadingAnchor constraintEqualToAnchor:column.leadingAnchor constant:4],
         [demoRow.trailingAnchor constraintEqualToAnchor:column.trailingAnchor constant:-4],
-        [demoRow.bottomAnchor constraintEqualToAnchor:column.bottomAnchor],
+        [diagnostics.topAnchor constraintEqualToAnchor:demoRow.bottomAnchor constant:8],
+        [diagnostics.leadingAnchor constraintEqualToAnchor:column.leadingAnchor],
+        [diagnostics.trailingAnchor constraintEqualToAnchor:column.trailingAnchor],
+        [diagnostics.heightAnchor constraintGreaterThanOrEqualToConstant:44],
+        [diagnostics.bottomAnchor constraintEqualToAnchor:column.bottomAnchor],
     ]];
 }
 
@@ -254,6 +268,21 @@
 }
 
 #pragma mark - Navigation
+
+- (void)openLocalDiagnostics {
+    [self.view endEditing:YES];
+    HADiagnosticsViewController *viewer = [[HADiagnosticsViewController alloc] init];
+    viewer.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc]
+        initWithBarButtonSystemItem:UIBarButtonSystemItemDone
+        target:self action:@selector(closeLocalDiagnostics)];
+    UINavigationController *navigation = [[UINavigationController alloc] initWithRootViewController:viewer];
+    navigation.modalPresentationStyle = UIModalPresentationFormSheet;
+    [self presentViewController:navigation animated:YES completion:nil];
+}
+
+- (void)closeLocalDiagnostics {
+    [self dismissViewControllerAnimated:YES completion:nil];
+}
 
 - (void)navigateToDashboard {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
