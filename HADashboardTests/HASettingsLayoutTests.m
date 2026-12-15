@@ -2,6 +2,7 @@
 #import "HASettingsViewController.h"
 #import "HAProximityWakeController.h"
 #import "HAAuthManager.h"
+#import "HAStrings.h"
 
 @interface HASettingsLayoutTests : XCTestCase
 @end
@@ -90,6 +91,25 @@
     } @finally {
         [HADisplayPreferences setMode:oldMode];
         [auth setKioskMode:oldKiosk];
+    }
+}
+- (void)testRussianSettingsOnTablet {
+    NSString *old = [HAStrings overrideLanguageCode];
+    @try {
+        NSArray *codes = [HAStrings availableLanguageCodes];
+        for (NSString *code in @[@"en", @"fr", @"ru"]) {
+            XCTAssertTrue([codes containsObject:code]);
+        }
+        [HAStrings setOverrideLanguageCode:@"ru"];
+        XCTAssertEqualObjects([HAStrings overrideLanguageCode], @"ru");
+        XCTAssertEqualObjects([HAStrings activeLanguageCode], @"ru");
+        XCTAssertEqualObjects([HAStrings localizedStringForKey:@"settings.nav_title"], @"Настройки");
+        [self assertSettingsWidthForSize:CGSizeMake(768, 1024)];
+        [self assertSettingsWidthForSize:CGSizeMake(1024, 768)];
+        [HAStrings setOverrideLanguageCode:nil];
+        XCTAssertNil([HAStrings overrideLanguageCode]);
+    } @finally {
+        [HAStrings setOverrideLanguageCode:old];
     }
 }
 @end
