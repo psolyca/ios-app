@@ -1267,6 +1267,8 @@ static NSString *const kDeviceNameOverride    = @"ha_device_name_override";
     }
 
     self.languageSegment = [[UISegmentedControl alloc] initWithItems:items];
+    self.languageSegment.apportionsSegmentWidthsByContent = YES;
+    self.languageSegment.accessibilityIdentifier = @"settings.language.picker";
     NSString *override = [HAStrings overrideLanguageCode];
     NSUInteger overrideIndex = override ? [codes indexOfObject:override] : NSNotFound;
     self.languageSegment.selectedSegmentIndex = (overrideIndex == NSNotFound) ? 0 : (NSInteger)(overrideIndex + 1);
@@ -1289,6 +1291,7 @@ static NSString *const kDeviceNameOverride    = @"ha_device_name_override";
 
 - (void)languageSegmentChanged:(UISegmentedControl *)sender {
     NSInteger index = sender.selectedSegmentIndex;
+    if (index < 0 || index > (NSInteger)self.languageSegmentCodes.count) return;
     NSString *newCode = (index == 0) ? nil : self.languageSegmentCodes[(NSUInteger)(index - 1)];
     [HAStrings setOverrideLanguageCode:newCode];
 
@@ -1300,6 +1303,7 @@ static NSString *const kDeviceNameOverride    = @"ha_device_name_override";
         [subview removeFromSuperview];
     }
     [self setupUI];
+    self.title = HALocalizedString(@"settings.nav_title", @"Navigation bar title for the Settings screen.");
 
     [HAToastView showInView:self.view
         message:HALocalizedString(@"settings.toast.language_changed", @"Toast shown after changing the in-app language override in Settings.")
