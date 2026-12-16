@@ -21,6 +21,7 @@ typedef NS_ENUM(NSInteger, HASafeDiagnosticEvent) {
     HASafeDiagnosticEventWebSocketFailure,
     HASafeDiagnosticEventWebSocketAuthorized,
     HASafeDiagnosticEventWebSocketAuthRejected,
+    HASafeDiagnosticEventKeychainProbe,
 };
 
 typedef NS_ENUM(NSInteger, HASafeDiagnosticAuthOutcome) {

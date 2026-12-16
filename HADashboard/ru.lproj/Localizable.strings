@@ -364,3 +364,4 @@
 "connection.storage.title" = "Защищённое хранилище недоступно";
 "connection.storage.session_explanation" = "Панель доступна, пока приложение открыто. Новые токены не будут сохранены. После закрытия приложения нужно снова войти.";
 "connection.storage.session_only" = "Продолжить на этот сеанс";
+"settings.diagnostics.keychain_test" = "Проверить Keychain";

@@ -1018,3 +1018,4 @@
 "connection.storage.title" = "Stockage sécurisé indisponible";
 "connection.storage.session_explanation" = "Vous pouvez utiliser le tableau de bord tant que l’app reste ouverte. Les nouveaux jetons ne seront pas enregistrés. Reconnectez-vous après fermeture.";
 "connection.storage.session_only" = "Continuer pour cette session";
+"settings.diagnostics.keychain_test" = "Tester le trousseau";

@@ -1046,3 +1046,4 @@
 "connection.storage.title" = "Secure storage unavailable";
 "connection.storage.session_explanation" = "You can use the dashboard until this app closes. Nothing will save the new tokens. Sign in again after closing the app.";
 "connection.storage.session_only" = "Continue for this session";
+"settings.diagnostics.keychain_test" = "Test Keychain";

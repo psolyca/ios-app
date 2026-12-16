@@ -2,6 +2,7 @@
 #import "HASafeDiagnosticsPolicy.h"
 #import "HAStrings.h"
 #import "HATheme.h"
+#import "HAKeychainHelper.h"
 #import <TargetConditionals.h>
 
 static NSString *const HALogFilename = @"safe-diagnostics.log";
@@ -20,6 +21,7 @@ static NSString *HADiagnosticLabel(HASafeDiagnosticEvent event, long input, long
         case HASafeDiagnosticEventKeychainRead: *code = HADiagnosticKeychainCode(input); return @"keychain.read";
         case HASafeDiagnosticEventKeychainWrite: *code = HADiagnosticKeychainCode(input); return @"keychain.write";
         case HASafeDiagnosticEventKeychainDelete: *code = HADiagnosticKeychainCode(input); return @"keychain.delete";
+        case HASafeDiagnosticEventKeychainProbe: *code = HADiagnosticKeychainCode(input); return @"keychain.probe";
         case HASafeDiagnosticEventAuthRestore: *code = HADiagnosticAuthCode(input); return @"auth.restore";
         case HASafeDiagnosticEventAuthRefresh: *code = HADiagnosticAuthCode(input); return @"auth.refresh";
         case HASafeDiagnosticEventAuthSignIn: *code = HADiagnosticAuthCode(input); return @"auth.sign_in";
@@ -182,6 +184,8 @@ static NSString *HADiagnosticLabel(HASafeDiagnosticEvent event, long input, long
     ]];
 
     self.navigationItem.rightBarButtonItems = @[
+        [[UIBarButtonItem alloc] initWithTitle:HALocalizedString(@"settings.diagnostics.keychain_test", @"Run a local Keychain probe.")
+                                      style:UIBarButtonItemStylePlain target:self action:@selector(runKeychainProbe)],
         [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemRefresh target:self action:@selector(refresh)],
         [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemTrash target:self action:@selector(confirmClear)],
     ];
@@ -196,6 +200,12 @@ static NSString *HADiagnosticLabel(HASafeDiagnosticEvent event, long input, long
     NSString *log = [HASafeDiagnostics contents];
     self.logView.text = log.length ? log : HALocalizedString(@"settings.diagnostics.empty", @"No local diagnostic records.");
     if (log.length) [self.logView scrollRangeToVisible:NSMakeRange(log.length - 1, 1)];
+}
+
+- (void)runKeychainProbe {
+    OSStatus status = [HAKeychainHelper runAccessProbe];
+    [HASafeDiagnostics record:HASafeDiagnosticEventKeychainProbe code:status];
+    [self refresh];
 }
 
 - (void)confirmClear {

@@ -68,11 +68,34 @@ static NSString *const kHAKeychainService = @"com.hadashboard.app.keychain";
     return value;
 }
 
-+ (BOOL)removeItemForKey:(NSString *)key {
-    if (!key.length) return NO;
++ (OSStatus)deleteStatusForKey:(NSString *)key {
+    if (!key.length) return errSecParam;
     OSStatus status = SecItemDelete((__bridge CFDictionaryRef)[self queryForKey:key]);
     [HASafeDiagnostics record:HASafeDiagnosticEventKeychainDelete code:status];
+    return status;
+}
+
++ (BOOL)removeItemForKey:(NSString *)key {
+    OSStatus status = [self deleteStatusForKey:key];
     return status == errSecSuccess || status == errSecItemNotFound;
+}
+
++ (OSStatus)runAccessProbe {
+    // Public, disposable value; a fresh key cannot overwrite a login record.
+    NSString *key = [@"ha_diagnostic_probe_" stringByAppendingString:[[NSUUID UUID] UUIDString]];
+    NSString *value = @"HA Dashboard Keychain probe";
+    OSStatus status = [self writeString:value forKey:key];
+    if (status != errSecSuccess) return status;
+
+    OSStatus readStatus = errSecSuccess;
+    NSString *readBack = [self stringForKey:key status:&readStatus];
+    if (readStatus == errSecSuccess && ![readBack isEqualToString:value]) {
+        readStatus = errSecDecode;
+    }
+    // Always delete the disposable item after a successful write, even on a read error.
+    OSStatus deleteStatus = [self deleteStatusForKey:key];
+    if (readStatus != errSecSuccess) return readStatus;
+    return deleteStatus;
 }
 
 @end
