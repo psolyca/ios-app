@@ -16,4 +16,7 @@ extern NSString *const HADisplayNotificationReceivedNotification;
 /// Stop listening and dismiss any active banner.
 - (void)stop;
 
+/// Reuse the native default sound without a duplicate foreground banner.
+- (void)playManagedNormalSoundWithMessage:(NSString *)message;
+
 @end

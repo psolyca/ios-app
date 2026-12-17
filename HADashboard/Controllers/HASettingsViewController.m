@@ -21,6 +21,7 @@
 #import "HALovelaceParser.h"
 #import "HAProximityWakeController.h"
 #import "HASafeDiagnostics.h"
+#import "HAAlertCenter.h"
 #include <math.h>
 
 
@@ -312,6 +313,7 @@ static NSString *const kDeviceNameOverride    = @"ha_device_name_override";
 @property (nonatomic, strong) UILabel *displaySectionHeader;
 @property (nonatomic, strong) UIButton *displayBehaviorButton;
 @property (nonatomic, strong) UIButton *diagnosticsButton;
+@property (nonatomic, strong) UIButton *alertSettingsButton;
 @property (nonatomic, strong) UILabel *aboutSectionHeader;
 
 // Theme
@@ -686,6 +688,10 @@ static NSString *const kDeviceNameOverride    = @"ha_device_name_override";
     self.displayBehaviorButton.accessibilityIdentifier = @"settings.displayBehavior";
     self.displayBehaviorButton.enabled = kioskOn;
     [container addSubview:self.displayBehaviorButton];
+    self.alertSettingsButton = [self settingsActionButton:HALocalizedString(@"panel.settings.title", @"Managed notification settings")
+        action:@selector(openAlertSettings)];
+    self.alertSettingsButton.accessibilityIdentifier = @"settings.panelAlerts";
+    [container addSubview:self.alertSettingsButton];
 
     // Demo mode
     UISwitch *demoSw = nil;
@@ -851,6 +857,7 @@ static NSString *const kDeviceNameOverride    = @"ha_device_name_override";
         @"kiosk":     self.kioskSection,
         @"proxWake":  self.proximityWakeSection,
         @"displayBehavior": self.displayBehaviorButton,
+        @"panelAlerts": self.alertSettingsButton,
         @"demo":      self.demoSection,
         @"autoReload":self.autoReloadSection,
         @"camMute":   self.cameraMuteSection,
@@ -869,7 +876,7 @@ static NSString *const kDeviceNameOverride    = @"ha_device_name_override";
     NSDictionary *metrics = @{@"p": @16, @"sh": @32, @"hg": @10, @"fh": @44};
 
     [container addConstraints:[NSLayoutConstraint constraintsWithVisualFormat:
-        @"V:|[connHdr]-hg-[connRow]-sh-[appHdr]-hg-[themeStack]-sh-[langHdr]-hg-[langSec]-sh-[dispHdr]-hg-[kiosk]-p-[proxWake]-p-[displayBehavior(fh)]-p-[demo]-p-[autoReload]-p-[camMute]-p-[unsupCards]-p-[liveStream]-p-[clrCache(fh)]-sh-[intHdr]-hg-[intSec]-sh-[aboutHdr]-hg-[about]-p-[diagnostics(fh)]-sh-[devHdr]-hg-[dev]-sh-[logout(fh)]|"
+        @"V:|[connHdr]-hg-[connRow]-sh-[appHdr]-hg-[themeStack]-sh-[langHdr]-hg-[langSec]-sh-[dispHdr]-hg-[kiosk]-p-[proxWake]-p-[displayBehavior(fh)]-p-[panelAlerts(fh)]-p-[demo]-p-[autoReload]-p-[camMute]-p-[unsupCards]-p-[liveStream]-p-[clrCache(fh)]-sh-[intHdr]-hg-[intSec]-sh-[aboutHdr]-hg-[about]-p-[diagnostics(fh)]-sh-[devHdr]-hg-[dev]-sh-[logout(fh)]|"
         options:0 metrics:metrics views:views]];
 
     for (NSString *name in views) {
@@ -1743,6 +1750,10 @@ static NSString *const kDeviceNameOverride    = @"ha_device_name_override";
     return button;
 }
 
+- (void)openAlertSettings {
+    [self.navigationController pushViewController:[[HAAlertSettingsController alloc] initWithStyle:UITableViewStyleGrouped] animated:YES];
+}
+
 - (void)openDiagnostics {
     HADiagnosticsViewController *controller = [[HADiagnosticsViewController alloc] init];
     [self.navigationController pushViewController:controller animated:YES];
@@ -1926,6 +1937,7 @@ static NSString *const kDeviceNameOverride    = @"ha_device_name_override";
     self.connectionRow.backgroundColor = [HATheme controlBackgroundColor];
     [self updateSettingsActionColors:self.displayBehaviorButton];
     [self updateSettingsActionColors:self.diagnosticsButton];
+    [self updateSettingsActionColors:self.alertSettingsButton];
     [self updateGradientPreview];
 
     // Navigation bar (iOS 9-12 needs manual styling)

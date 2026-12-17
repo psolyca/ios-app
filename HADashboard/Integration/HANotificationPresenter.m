@@ -85,7 +85,26 @@ NSString *const HADisplayNotificationReceivedNotification = @"HADisplayNotificat
 - (void)userNotificationCenter:(UNUserNotificationCenter *)center
        willPresentNotification:(UNNotification *)notification
          withCompletionHandler:(void (^)(UNNotificationPresentationOptions options))completionHandler API_AVAILABLE(ios(10.0)) {
-    completionHandler(UNNotificationPresentationOptionAlert | UNNotificationPresentationOptionSound);
+    BOOL managed = [notification.request.identifier hasPrefix:@"panel-sound-"];
+    completionHandler(managed ? UNNotificationPresentationOptionSound : (UNNotificationPresentationOptionAlert | UNNotificationPresentationOptionSound));
+}
+
+- (void)playManagedNormalSoundWithMessage:(NSString *)message {
+    [self requestPermissionIfNeeded];
+    if (@available(iOS 10.0, *)) {
+        UNUserNotificationCenter *center = [UNUserNotificationCenter currentNotificationCenter];
+        center.delegate = self;
+        UNMutableNotificationContent *content = [[UNMutableNotificationContent alloc] init];
+        content.sound = [UNNotificationSound defaultSound];
+        // Nonempty content ensures legacy iOS accepts the request; delegate suppresses its banner.
+        content.body = message;
+        NSString *identifier = [@"panel-sound-" stringByAppendingString:[[NSUUID UUID] UUIDString]];
+        [center addNotificationRequest:[UNNotificationRequest requestWithIdentifier:identifier content:content trigger:nil] withCompletionHandler:nil];
+    } else {
+        UILocalNotification *local = [[UILocalNotification alloc] init];
+        local.soundName = UILocalNotificationDefaultSoundName;
+        [[UIApplication sharedApplication] presentLocalNotificationNow:local];
+    }
 }
 
 #pragma mark - Notification Handling

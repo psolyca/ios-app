@@ -365,3 +365,23 @@
 "connection.storage.session_explanation" = "Панель доступна, пока приложение открыто. Новые токены не будут сохранены. После закрытия приложения нужно снова войти.";
 "connection.storage.session_only" = "Продолжить на этот сеанс";
 "settings.diagnostics.keychain_test" = "Проверить Keychain";
+
+/* Managed panel notifications */
+"panel.settings.title" = "Уведомления";
+"panel.alert.normal" = "Информация";
+"panel.alert.important" = "Важное уведомление";
+"panel.alert.critical" = "Критическое уведомление";
+"panel.alert.ack" = "Подтвердить";
+"panel.alert.mute" = "Отключить звук";
+"panel.settings.history" = "История уведомлений";
+"panel.history.empty" = "Пока нет уведомлений";
+"panel.sound.system" = "Стандартный звук уведомлений iOS";
+"panel.sound.chime" = "Мягкий сигнал";
+"panel.sound.alarm" = "Тревожный сигнал";
+"panel.sound.custom" = "Свой звуковой файл";
+"panel.sound.select" = "Выбрать звук";
+"panel.sound.volume" = "Громкость";
+"panel.sound.preview" = "Прослушать звук";
+"panel.sound.import" = "Импортировать MP3, WAV или M4A";
+"panel.sound.limit" = "Локальный файл: до 10 МБ и 60 секунд.";
+"panel.sound.import_error" = "Не удалось импортировать звук";

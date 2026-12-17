@@ -1047,3 +1047,23 @@
 "connection.storage.session_explanation" = "You can use the dashboard until this app closes. Nothing will save the new tokens. Sign in again after closing the app.";
 "connection.storage.session_only" = "Continue for this session";
 "settings.diagnostics.keychain_test" = "Test Keychain";
+
+/* Managed panel notifications */
+"panel.settings.title" = "Notifications";
+"panel.alert.normal" = "Information";
+"panel.alert.important" = "Important";
+"panel.alert.critical" = "Critical";
+"panel.alert.ack" = "Acknowledge";
+"panel.alert.mute" = "Mute sound";
+"panel.settings.history" = "Notification history";
+"panel.history.empty" = "No managed notifications yet";
+"panel.sound.system" = "Standard iOS notification sound";
+"panel.sound.chime" = "Soft chime";
+"panel.sound.alarm" = "Alarm tone";
+"panel.sound.custom" = "Imported audio";
+"panel.sound.select" = "Select sound";
+"panel.sound.volume" = "Volume";
+"panel.sound.preview" = "Preview sound";
+"panel.sound.import" = "Import MP3, WAV or M4A";
+"panel.sound.limit" = "Local file: up to 10 MB and 60 seconds.";
+"panel.sound.import_error" = "Unable to import audio";

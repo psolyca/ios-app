@@ -1,12 +1,15 @@
 #import "HAProximityWakeController.h"
 #import "HADisplaySchedule.h"
 #import "HAAuthManager.h"
+#import "HAAlertCenter.h"
 #include <math.h>
 
 NSString *const HAWindowUserDidInteractNotification = @"HAWindowUserDidInteractNotification";
 NSString *const HAProximityWakeSetBrightnessNotification = @"HAProximityWakeSetBrightnessNotification";
 NSString *const HAProximityWakeSleepNotification = @"HAProximityWakeSleepNotification";
 NSString *const HADisplayRemoteWakeNotification = @"HADisplayRemoteWakeNotification";
+
+NSString *const HADisplayAlertHoldNotification = @"HADisplayAlertHoldNotification";
 
 static NSString *const kMode = @"HADisplay.mode";
 static NSString *const kActive = @"HADisplay.active";
@@ -80,6 +83,8 @@ static const NSTimeInterval kWakeDuration = 0.35;
 @property (nonatomic, assign) BOOL scheduleActive;
 @property (nonatomic, assign) BOOL manuallySleeping;
 @property (nonatomic, strong) NSDate *temporaryWakeUntil;
+@property (nonatomic, assign) BOOL alertHeld;
+@property (nonatomic, assign) BOOL alertWasSleeping;
 @end
 
 @implementation HAProximityWakeController
@@ -103,7 +108,10 @@ static const NSTimeInterval kWakeDuration = 0.35;
     [nc addObserver:self selector:@selector(appDidBecomeActive:) name:UIApplicationDidBecomeActiveNotification object:nil];
     [nc addObserver:self selector:@selector(clockChanged:) name:UIApplicationSignificantTimeChangeNotification object:nil];
     [nc addObserver:self selector:@selector(clockChanged:) name:NSSystemTimeZoneDidChangeNotification object:nil];
+    [nc addObserver:self selector:@selector(alertHoldChanged:) name:HADisplayAlertHoldNotification object:nil];
+    self.alertHeld = NO;
     [self applyMode];
+    if ([HAAlertCenter sharedCenter].wakeHeld) [self beginAlertHold];
 }
 
 - (void)stop {
@@ -112,6 +120,7 @@ static const NSTimeInterval kWakeDuration = 0.35;
     self.foreground = NO;
     [self invalidateTimers];
     [self wakeImmediately];
+    self.alertHeld = NO;
 }
 
 - (void)invalidateTimers {
@@ -122,7 +131,7 @@ static const NSTimeInterval kWakeDuration = 0.35;
 }
 
 - (void)applyMode {
-    if (!self.foreground) return;
+    if (!self.foreground || self.alertHeld) return;
     NSNumber *brightness = self.remoteBrightness ?: [HADisplayPreferences activeBrightness];
     if (!self.sleeping && brightness) [UIScreen mainScreen].brightness = brightness.doubleValue;
     if ([HADisplayPreferences mode] == HADisplayModeSchedule) [self evaluateSchedule];
@@ -132,6 +141,7 @@ static const NSTimeInterval kWakeDuration = 0.35;
 
 - (void)scheduleIdleTimer {
     [self.idleTimer invalidate];
+    if (self.alertHeld) { self.idleTimer = nil; return; }
     self.idleTimer = [NSTimer timerWithTimeInterval:[HADisplayPreferences idleDelay]
                                            target:self selector:@selector(idleTimerFired:) userInfo:nil repeats:NO];
     [[NSRunLoop mainRunLoop] addTimer:self.idleTimer forMode:NSRunLoopCommonModes];
@@ -148,7 +158,7 @@ static const NSTimeInterval kWakeDuration = 0.35;
 }
 
 - (void)evaluateSchedule {
-    if (!self.foreground) return;
+    if (!self.foreground || self.alertHeld) return;
     [self.scheduleTimer invalidate];
     NSDate *now = [NSDate date];
     NSCalendar *calendar = [[NSCalendar alloc] initWithCalendarIdentifier:NSCalendarIdentifierGregorian];
@@ -187,7 +197,7 @@ static const NSTimeInterval kWakeDuration = 0.35;
 }
 
 - (void)userDidInteract:(NSNotification *)note {
-    if (!self.foreground) return;
+    if (!self.foreground || self.alertHeld) return;
     HADisplayMode mode = [HADisplayPreferences mode];
     if (mode == HADisplayModeLegacy) {
         if (self.sleeping) [self wake];
@@ -207,6 +217,7 @@ static const NSTimeInterval kWakeDuration = 0.35;
 
 - (void)requestWake {
     self.manuallySleeping = NO;
+    if (self.alertHeld) self.alertWasSleeping = NO;
     if ([HADisplayPreferences mode] == HADisplayModeSchedule) {
         if (!self.scheduleActive) self.temporaryWakeUntil = [NSDate dateWithTimeIntervalSinceNow:[HADisplayPreferences idleDelay]];
         [self evaluateSchedule];
@@ -220,27 +231,49 @@ static const NSTimeInterval kWakeDuration = 0.35;
     if (![brightness isKindOfClass:[NSNumber class]]) return;
     CGFloat value = fmin(fmax(brightness.doubleValue, 0), 1);
     self.remoteBrightness = @(value);
+    if (self.alertHeld) return;
     if (self.sleeping) self.savedBrightness = value;
     else if (self.foreground) [UIScreen mainScreen].brightness = value;
 }
 
 - (void)remoteSleepRequested:(NSNotification *)note {
     self.temporaryWakeUntil = nil;
+    if (self.alertHeld) self.alertWasSleeping = YES;
     self.manuallySleeping = [HADisplayPreferences mode] != HADisplayModeLegacy;
     if ([HADisplayPreferences mode] == HADisplayModeSchedule) [self evaluateSchedule];
     else if (self.foreground) [self sleepAnimated:NO];
 }
 
+- (void)beginAlertHold {
+    if (self.alertHeld || !self.foreground) return;
+    self.alertWasSleeping = self.sleeping;
+    self.alertHeld = YES;
+    [self invalidateTimers];
+    [self wakeImmediately];
+    NSNumber *active = [HADisplayPreferences activeBrightness];
+    if (active) [UIScreen mainScreen].brightness = active.doubleValue;
+}
+
+- (void)alertHoldChanged:(NSNotification *)note {
+    if ([note.userInfo[@"held"] boolValue]) { [self beginAlertHold]; return; }
+    if (!self.alertHeld) return;
+    self.alertHeld = NO;
+    if (!self.foreground) return;
+    if ([HADisplayPreferences mode] == HADisplayModeLegacy && self.alertWasSleeping) [self sleepAnimated:NO];
+    else [self applyMode];
+}
+
 - (void)dim { [self sleepAnimated:YES]; }
 
 - (void)sleepAnimated:(BOOL)animated {
-    if (self.sleeping || !self.window) return;
+    if (self.alertHeld || self.sleeping || !self.window) return;
     [self.idleTimer invalidate];
     self.idleTimer = nil;
     self.sleeping = YES;
     self.savedBrightness = [UIScreen mainScreen].brightness;
 
     UIView *overlay = [[UIView alloc] initWithFrame:self.window.bounds];
+    overlay.accessibilityIdentifier = @"panel.sleepOverlay";
     overlay.backgroundColor = [HADisplayPreferences blackOverlay] ? [UIColor blackColor] : [UIColor clearColor];
     overlay.alpha = animated ? 0 : 1;
     overlay.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
@@ -297,7 +330,8 @@ static const NSTimeInterval kWakeDuration = 0.35;
 
 - (void)appDidBecomeActive:(NSNotification *)note {
     self.foreground = YES;
-    [self applyMode];
+    if ([HAAlertCenter sharedCenter].wakeHeld) [self beginAlertHold];
+    else [self applyMode];
 }
 
 - (void)clockChanged:(NSNotification *)note {

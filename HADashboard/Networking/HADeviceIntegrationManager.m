@@ -3,6 +3,7 @@
 #import "HASensorReporter.h"
 #import "HARemoteCommandHandler.h"
 #import "HANotificationPresenter.h"
+#import "HAAlertCenter.h"
 #import "HADeviceRegistration.h"
 #import "HAConnectionManager.h"
 #import "HACameraRegistrationManager.h"
@@ -71,6 +72,7 @@ static NSString *const kEnabledKey = @"HADeviceIntegration_enabled";
     } else if (!enabled) {
         [[HACameraRegistrationManager sharedManager] cancelRegistration];
         [self stop];
+        [[HAAlertCenter sharedCenter] reset];
     }
 }
 
@@ -90,6 +92,7 @@ static NSString *const kEnabledKey = @"HADeviceIntegration_enabled";
     [self.sensorReporter startReporting];
     HALogI(@"device", @"Sensor reporter started");
 
+    [[HAAlertCenter sharedCenter] start];
     // Start command handler
     self.commandHandler = [[HARemoteCommandHandler alloc] init];
     [self.commandHandler startListening];
@@ -128,6 +131,7 @@ static NSString *const kEnabledKey = @"HADeviceIntegration_enabled";
     [self.commandHandler stopListening];
     self.commandHandler = nil;
     [[HANotificationPresenter sharedPresenter] stop];
+    [[HAAlertCenter sharedCenter] channelDisconnected];
     HALogI(@"device", @"Stopped");
 }
 

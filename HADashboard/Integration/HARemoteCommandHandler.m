@@ -5,6 +5,7 @@
 #import "HAAuthManager.h"
 #import "HAProximityWakeController.h"
 #import "HANotificationPresenter.h"
+#import "HAAlertCenter.h"
 #import "HATheme.h"
 #import "HALog.h"
 
@@ -61,6 +62,7 @@ NSString *const HARemoteCommandReloadNotification = @"HARemoteCommandReloadNotif
                    error.localizedDescription ?: @"Unknown error");
             return;
         }
+        [[HAAlertCenter sharedCenter] channelReady];
         HALogI(@"cmd", @"Push notification channel accepted (id=%ld, webhook credential redacted)",
                (long)requestedSubscriptionId);
     }];
@@ -140,6 +142,10 @@ NSString *const HARemoteCommandReloadNotification = @"HARemoteCommandReloadNotif
 }
 
 - (void)dispatchCommand:(NSString *)command data:(NSDictionary *)data {
+    if ([@[@"command_panel_show", @"command_panel_update", @"command_panel_dismiss", @"command_panel_clear", @"command_panel_sync"] containsObject:command]) {
+        [[HAAlertCenter sharedCenter] handleCommand:command data:data];
+        return; // Managed messages never go through the ordinary notification presenter.
+    }
     HALogI(@"cmd", @"Dispatching command: %@", command);
 
     if ([command isEqualToString:@"command_screen_brightness_level"]) {

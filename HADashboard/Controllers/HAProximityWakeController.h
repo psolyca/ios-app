@@ -10,6 +10,8 @@ extern NSString *const HAProximityWakeSetBrightnessNotification;
 
 /// Explicit HA wake (distinct from a physical touch in scheduled/HA modes).
 extern NSString *const HADisplayRemoteWakeNotification;
+/// Internal notification: hold/release active brightness for a managed alert.
+extern NSString *const HADisplayAlertHoldNotification;
 
 /// Posted by the remote screen-off command to put a wake-on-touch kiosk to
 /// sleep immediately. The controller adds the touch-absorbing overlay so the

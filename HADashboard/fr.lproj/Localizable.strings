@@ -1019,3 +1019,23 @@
 "connection.storage.session_explanation" = "Vous pouvez utiliser le tableau de bord tant que l’app reste ouverte. Les nouveaux jetons ne seront pas enregistrés. Reconnectez-vous après fermeture.";
 "connection.storage.session_only" = "Continuer pour cette session";
 "settings.diagnostics.keychain_test" = "Tester le trousseau";
+
+/* Managed panel notifications */
+"panel.settings.title" = "Notifications du panneau";
+"panel.alert.normal" = "Information";
+"panel.alert.important" = "Important";
+"panel.alert.critical" = "Critique";
+"panel.alert.ack" = "Confirmer";
+"panel.alert.mute" = "Couper le son";
+"panel.settings.history" = "Historique des notifications";
+"panel.history.empty" = "Aucune notification du panneau";
+"panel.sound.system" = "Son standard des notifications iOS";
+"panel.sound.chime" = "Carillon doux";
+"panel.sound.alarm" = "Sonnerie d’alerte";
+"panel.sound.custom" = "Son importé";
+"panel.sound.select" = "Choisir un son";
+"panel.sound.volume" = "Volume du son";
+"panel.sound.preview" = "Écouter le son";
+"panel.sound.import" = "Importer un MP3, WAV ou M4A";
+"panel.sound.limit" = "Fichier local : 10 Mo et 60 secondes maximum.";
+"panel.sound.import_error" = "Impossible d’importer le son";
