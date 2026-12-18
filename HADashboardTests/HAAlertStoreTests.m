@@ -20,7 +20,7 @@
     XCTAssertEqualObjects(store.pendingAcknowledgements.firstObject[@"id"], @"three");
     XCTAssertTrue([store acknowledge:@"two" now:self.now]); XCTAssertEqualObjects(store.visibleAlert[@"id"], @"one");
     XCTAssertFalse([store acknowledge:@"one" now:self.now]);
-    XCTAssertTrue([store applyCommand:@"command_panel_dismiss" data:@{@"id":@"one"} now:self.now]); XCTAssertNil(store.visibleAlert);
+    XCTAssertTrue(([store applyCommand:@"command_panel_dismiss" data:@{@"id":@"one"} now:self.now])); XCTAssertNil(store.visibleAlert);
 }
 - (void)testUpdateAndRestorePreserveMuteAndOnce {
     HAAlertStore *store = self.store;
@@ -41,29 +41,29 @@
     XCTAssertFalse([store applyCommand:@"command_panel_show" data:data now:[self.now dateByAddingTimeInterval:3]]);
     XCTAssertTrue([store expireAt:[self.now dateByAddingTimeInterval:5]]);
     XCTAssertNil(store.visibleAlert); XCTAssertEqualObjects(store.history.firstObject[@"result"], @"timeout");
-    XCTAssertTrue([store applyCommand:@"command_panel_show" data:@{@"id":@"history", @"message":@"Test", @"style":@"history"} now:self.now]);
+    XCTAssertTrue(([store applyCommand:@"command_panel_show" data:@{@"id":@"history", @"message":@"Test", @"style":@"history"} now:self.now]));
     XCTAssertNil(store.visibleAlert); XCTAssertEqual(store.history.count, 2u);
 }
 - (void)testSnapshotValidationAndAckReplay {
     HAAlertStore *store = self.store;
     NSDictionary *first = [self alert:@"first" severity:@"important" dismiss:@"manual"];
     NSDictionary *second = [self alert:@"second" severity:@"normal" dismiss:@"ha"];
-    XCTAssertTrue([store applyCommand:@"command_panel_sync" data:@{@"items":@[first,second]} now:self.now]);
-    XCTAssertFalse([store applyCommand:@"command_panel_sync" data:@{@"items":@[first, @{}]} now:self.now]);
+    XCTAssertTrue(([store applyCommand:@"command_panel_sync" data:@{@"items":@[first,second]} now:self.now]));
+    XCTAssertFalse(([store applyCommand:@"command_panel_sync" data:@{@"items":@[first, @{}]} now:self.now]));
     XCTAssertEqual(store.active.count, 2u);
     XCTAssertTrue([store acknowledge:@"first" now:self.now]);
     HAAlertStore *restored = [[HAAlertStore alloc] initWithState:store.state now:self.now];
-    XCTAssertTrue([restored applyCommand:@"command_panel_sync" data:@{@"items":@[first,second]} now:self.now]);
+    XCTAssertTrue(([restored applyCommand:@"command_panel_sync" data:@{@"items":@[first,second]} now:self.now]));
     XCTAssertEqual(restored.active.count, 1u);
     XCTAssertEqual(restored.pendingAcknowledgements.count, 1u);
     [restored removeAcknowledgement:restored.pendingAcknowledgements.firstObject[@"event_id"]];
     XCTAssertEqual(restored.pendingAcknowledgements.count, 0u);
-    XCTAssertTrue([restored applyCommand:@"command_panel_sync" data:@{@"items":@[]} now:self.now]); XCTAssertNil(restored.visibleAlert);
+    XCTAssertTrue(([restored applyCommand:@"command_panel_sync" data:@{@"items":@[]} now:self.now])); XCTAssertNil(restored.visibleAlert);
 }
 - (void)testInputValidationAndBounds {
     HAAlertStore *store = self.store;
-    XCTAssertFalse([store applyCommand:@"command_panel_show" data:@{@"id":@1,@"message":@"Test"} now:self.now]);
-    XCTAssertFalse([store applyCommand:@"command_panel_show" data:@{@"id":@"x",@"message":@[]} now:self.now]);
+    XCTAssertFalse(([store applyCommand:@"command_panel_show" data:@{@"id":@1,@"message":@"Test"} now:self.now]));
+    XCTAssertFalse(([store applyCommand:@"command_panel_show" data:@{@"id":@"x",@"message":@[]} now:self.now]));
     for (NSInteger i = 0; i < 32; i++) [store applyCommand:@"command_panel_show" data:[self alert:[NSString stringWithFormat:@"%ld",(long)i] severity:@"critical" dismiss:@"manual"] now:self.now];
     XCTAssertEqual(store.active.count, 32u);
     XCTAssertFalse([store applyCommand:@"command_panel_show" data:[self alert:@"low" severity:@"normal" dismiss:@"ha"] now:self.now]);
