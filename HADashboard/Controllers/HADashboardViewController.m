@@ -747,13 +747,29 @@ static NSString * const kSectionHeaderReuseId = @"HASectionHeader";
         relatedBy:NSLayoutRelationEqual toItem:self.statusLabel attribute:NSLayoutAttributeBottom multiplier:1 constant:12]];
 }
 
++ (BOOL)shouldShowViewPickerForKioskMode:(BOOL)kiosk
+                                loading:(BOOL)loading
+                            viewsLoaded:(BOOL)viewsLoaded
+                              viewCount:(NSUInteger)viewCount {
+    return !kiosk && !loading && viewsLoaded && viewCount > 1;
+}
+
+// All code paths (load, refresh, reconnect, kiosk toggle and temporary
+// navigation reveal) use the same policy. The swipe gesture is independent.
+- (void)updateDashboardViewPickerVisibility {
+    BOOL showPicker = [[self class] shouldShowViewPickerForKioskMode:[[HAAuthManager sharedManager] isKioskMode]
+                                                          loading:self.collectionView.hidden
+                                                      viewsLoaded:self.lovelaceLoaded
+                                                        viewCount:self.lovelaceDashboard.views.count];
+    self.viewPicker.hidden = !showPicker;
+    [self updateCollectionViewTopConstraintForPicker:showPicker];
+}
+
 - (void)showLoading:(BOOL)loading message:(NSString *)message {
     self.statusLabel.text = message;
     self.collectionView.hidden = loading;
 
-    BOOL showPicker = !loading && self.lovelaceLoaded && (self.lovelaceDashboard.views.count > 1);
-    self.viewPicker.hidden = !showPicker;
-    [self updateCollectionViewTopConstraintForPicker:showPicker];
+    [self updateDashboardViewPickerVisibility];
 
     if (loading) {
         // Show skeleton instead of spinner/label
@@ -1847,7 +1863,7 @@ static inline NSString *HANormalizeState(id val) {
     [self.viewPicker removeAllSegments];
 
     if (!self.lovelaceDashboard || self.lovelaceDashboard.views.count <= 1) {
-        self.viewPicker.hidden = YES;
+        [self updateDashboardViewPickerVisibility];
         return;
     }
 
@@ -1857,7 +1873,7 @@ static inline NSString *HANormalizeState(id val) {
     }
 
     self.viewPicker.selectedSegmentIndex = (NSInteger)self.selectedViewIndex;
-    self.viewPicker.hidden = NO;
+    [self updateDashboardViewPickerVisibility];
 }
 
 #pragma mark - Kiosk Mode
@@ -1886,9 +1902,7 @@ static inline NSString *HANormalizeState(id val) {
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
     [[UIApplication sharedApplication] setStatusBarHidden:kiosk withAnimation:UIStatusBarAnimationSlide];
 #pragma clang diagnostic pop
-    BOOL showPicker = !kiosk && self.lovelaceLoaded && (self.lovelaceDashboard.views.count > 1);
-    self.viewPicker.hidden = !showPicker;
-    [self updateCollectionViewTopConstraintForPicker:showPicker];
+    [self updateDashboardViewPickerVisibility];
     [self.view layoutIfNeeded];
 
     if (kiosk) {
@@ -1926,8 +1940,7 @@ static inline NSString *HANormalizeState(id val) {
     if (![[HAAuthManager sharedManager] isKioskMode]) return;
     // Temporarily show nav bar and restore normal layout
     [self.navigationController setNavigationBarHidden:NO animated:YES];
-    BOOL showPicker = self.lovelaceLoaded && (self.lovelaceDashboard.views.count > 1);
-    [self updateCollectionViewTopConstraintForPicker:showPicker];
+    [self updateDashboardViewPickerVisibility];
     [UIView animateWithDuration:0.3 animations:^{
         [self.view layoutIfNeeded];
     }];
@@ -1942,8 +1955,7 @@ static inline NSString *HANormalizeState(id val) {
 - (void)kioskHideTimerFired {
     if ([[HAAuthManager sharedManager] isKioskMode]) {
         [self.navigationController setNavigationBarHidden:YES animated:YES];
-        self.collectionViewTopToPickerConstraint.active = NO;
-        self.collectionViewTopToViewConstraint.active = YES;
+        [self updateDashboardViewPickerVisibility];
         [UIView animateWithDuration:0.3 animations:^{
             [self.view layoutIfNeeded];
         }];

@@ -4,6 +4,12 @@
 
 @interface HADashboardViewController : UIViewController
 
+/// Visibility policy for the segmented control. Kiosk always uses swipe navigation.
++ (BOOL)shouldShowViewPickerForKioskMode:(BOOL)kiosk
+                                loading:(BOOL)loading
+                            viewsLoaded:(BOOL)viewsLoaded
+                              viewCount:(NSUInteger)viewCount;
+
 /// Layout height for a dashboard item, as used by the collection view layouts.
 /// `section` is the item's config section (composite cards fall back to it);
 /// `entity` is the item's resolved entity, or nil.

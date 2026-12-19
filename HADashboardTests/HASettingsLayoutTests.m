@@ -3,6 +3,7 @@
 #import "HAProximityWakeController.h"
 #import "HAAuthManager.h"
 #import "HAStrings.h"
+#import "HADashboardViewController.h"
 
 @interface HASettingsLayoutTests : XCTestCase
 @end
@@ -112,4 +113,15 @@
         [HAStrings setOverrideLanguageCode:old];
     }
 }
+- (void)testKioskNeverShowsPagePicker {
+    for (NSUInteger count = 0; count <= 4; count++) {
+        for (NSUInteger loading = 0; loading <= 1; loading++) {
+            for (NSUInteger loaded = 0; loaded <= 1; loaded++) {
+                XCTAssertFalse([HADashboardViewController shouldShowViewPickerForKioskMode:YES loading:loading viewsLoaded:loaded viewCount:count]);
+                XCTAssertEqual([HADashboardViewController shouldShowViewPickerForKioskMode:NO loading:loading viewsLoaded:loaded viewCount:count], (!loading && loaded && count > 1));
+            }
+        }
+    }
+}
+
 @end
