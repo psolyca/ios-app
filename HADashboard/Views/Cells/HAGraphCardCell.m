@@ -21,6 +21,8 @@ static NSArray<UIColor *> *sColorPalette;
 @property (nonatomic, strong) UILabel *statsLabel; // Min/Avg/Max below graph
 @property (nonatomic, copy) NSString *currentEntityId;
 @property (nonatomic, strong) NSMutableArray<NSURLSessionDataTask *> *fetchTasks;
+@property (nonatomic, strong) NSDate *lastHistoryRequest;
+@property (nonatomic, assign) NSUInteger historyGeneration;
 @property (nonatomic, assign) BOOL needsHistoryLoad; // Deferred until visible
 @property (nonatomic, copy) NSArray *colorThresholds; // Sorted array of {value, color}
 @property (nonatomic, assign) BOOL showExtrema;
@@ -175,6 +177,8 @@ static NSArray<UIColor *> *sColorPalette;
 
 - (void)prepareForReuse {
     [super prepareForReuse];
+    self.lastHistoryRequest = nil;
+    self.historyGeneration++;
     for (NSURLSessionDataTask *task in self.fetchTasks) {
         [task cancel];
     }
@@ -380,6 +384,13 @@ static NSArray<UIColor *> *sColorPalette;
     } else if (graphEntityIds.count == 1) {
         // Default color based on unit (single-entity only)
         [self applyDefaultColorForUnit:primary.unitOfMeasurement ?: @""];
+        for (NSDictionary *cfg in entityConfigs) {
+            if ([cfg[@"entity"] isEqual:primaryId] && [cfg[@"color"] isKindOfClass:[NSString class]]) {
+                UIColor *color = [HATheme colorFromStringOrNil:cfg[@"color"]];
+                if (color) self.graphView.lineColor = color;
+                break;
+            }
+        }
     }
 
     // Hours to show (history-graph cards may specify 72h, 168h, etc.)
@@ -499,6 +510,9 @@ static NSArray<UIColor *> *sColorPalette;
 
 - (void)beginLoading {
     if (self.needsHistoryLoad && self.currentEntityId) {
+        if (self.lastHistoryRequest && -[self.lastHistoryRequest timeIntervalSinceNow] < 300) return;
+        self.lastHistoryRequest = [NSDate date];
+        self.historyGeneration++;
         self.needsHistoryLoad = NO;
         if (self.graphEntities.count > 1 || self.isTimelineMode) {
             [self loadHistoryForMultipleEntities];
@@ -509,6 +523,9 @@ static NSArray<UIColor *> *sColorPalette;
 }
 
 - (void)cancelLoading {
+    self.historyGeneration++;
+    self.lastHistoryRequest = nil;
+    self.needsHistoryLoad = YES;
     for (NSURLSessionDataTask *task in self.fetchTasks) {
         [task cancel];
     }
@@ -522,11 +539,12 @@ static NSArray<UIColor *> *sColorPalette;
 
     __weak typeof(self) weakSelf = self;
     NSString *capturedEntityId = [entityId copy];
+    NSUInteger generation = self.historyGeneration;
     [[HAHistoryManager sharedManager] fetchHistoryForEntityId:entityId
                                                    hoursBack:hours
                                                   completion:^(NSArray *points, NSError *error) {
         __strong typeof(weakSelf) strongSelf = weakSelf;
-        if (!strongSelf || ![strongSelf.currentEntityId isEqualToString:capturedEntityId]) return;
+        if (!strongSelf || strongSelf.historyGeneration != generation || ![strongSelf.currentEntityId isEqualToString:capturedEntityId]) return;
         if (points.count > 0) {
             strongSelf.graphView.dataPoints = points;
             [strongSelf updateStatsFromPoints:points];
@@ -541,6 +559,7 @@ static NSArray<UIColor *> *sColorPalette;
     NSArray *graphEntities = [self.graphEntities copy];
     NSString *capturedPrimaryId = [self.currentEntityId copy];
     BOOL capturedTimelineMode = self.isTimelineMode;
+    NSUInteger generation = self.historyGeneration;
 
     NSMutableArray *results = [NSMutableArray arrayWithCapacity:graphEntities.count];
     for (NSUInteger i = 0; i < graphEntities.count; i++) {
@@ -580,7 +599,7 @@ static NSArray<UIColor *> *sColorPalette;
     __weak typeof(self) weakSelf = self;
     dispatch_group_notify(group, dispatch_get_main_queue(), ^{
         __strong typeof(weakSelf) strongSelf = weakSelf;
-        if (!strongSelf || ![strongSelf.currentEntityId isEqualToString:capturedPrimaryId]) return;
+        if (!strongSelf || strongSelf.historyGeneration != generation || ![strongSelf.currentEntityId isEqualToString:capturedPrimaryId]) return;
 
         if (capturedTimelineMode) {
             NSMutableArray *timelineEntries = [NSMutableArray array];

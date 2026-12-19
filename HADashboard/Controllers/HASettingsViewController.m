@@ -1772,11 +1772,7 @@ static NSString *const kDeviceNameOverride    = @"ha_device_name_override";
     [UIView animateWithDuration:0.2 animations:^{
         self.proximityWakeSection.alpha = sender.isOn ? 1.0 : 0.4;
     }];
-    if (!sender.isOn && self.proximityWakeSwitch.isOn) {
-        // Turn off wake-on-touch when kiosk is disabled
-        [self.proximityWakeSwitch setOn:NO animated:YES];
-        [[HAAuthManager sharedManager] setProximityWakeEnabled:NO];
-    }
+    // Disable the dependent control without overwriting its saved preference.
 }
 
 - (void)proximityWakeSwitchToggled:(UISwitch *)sender {

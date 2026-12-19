@@ -1,3 +1,4 @@
+#import "HAIPadTableConfig.h"
 #import "HALovelaceParser.h"
 #import "HAStrings.h"
 #import "HADashboardConfig.h"
@@ -347,13 +348,13 @@ static NSMutableSet<NSString *> *_HAUnsupportedCardLoggedTypes = nil;
                 NSString *effectiveCardType = cs.cardType;
                 if (cs.items.count > 0) {
                     NSString *firstItemType = cs.items.firstObject.cardType;
-                    if ([firstItemType isEqualToString:@"entities"] || [firstItemType isEqualToString:@"badges"] || [firstItemType isEqualToString:@"graph"]) {
+                    if ([firstItemType isEqualToString:@"entities"] || [firstItemType isEqualToString:@"badges"] || [firstItemType isEqualToString:@"graph"] || [firstItemType isEqualToString:@"ipad-table"]) {
                         effectiveCardType = firstItemType;
                     }
                 }
                 BOOL isCompositeCard = ([effectiveCardType isEqualToString:@"entities"] ||
                                         [effectiveCardType containsString:@"badge"] ||
-                                        [effectiveCardType isEqualToString:@"graph"]) && cs.entityIds.count > 0;
+                                        [effectiveCardType isEqualToString:@"graph"] || [effectiveCardType isEqualToString:@"ipad-table"]) && cs.entityIds.count > 0;
                 if (isCompositeCard) {
                     HADashboardConfigItem *item = [[HADashboardConfigItem alloc] init];
                     item.entityId = cs.entityIds.firstObject;
@@ -365,7 +366,7 @@ static NSMutableSet<NSString *> *_HAUnsupportedCardLoggedTypes = nil;
                     item.cardType = (cs.items.count > 0) ? cs.items.firstObject.cardType : @"entities";
                     // Inherit columnSpan from the original card item
                     item.columnSpan = (cs.items.count > 0) ? cs.items.firstObject.columnSpan : 12;
-                    item.rowSpan = 1;
+                    item.rowSpan = [effectiveCardType isEqualToString:@"ipad-table"] ? cs.items.firstObject.rowSpan : 1;
                     item.entitiesSection = cs;
                     if (cs.items.count > 0) {
                         item.visibilityConditions = cs.items.firstObject.visibilityConditions;
@@ -374,7 +375,7 @@ static NSMutableSet<NSString *> *_HAUnsupportedCardLoggedTypes = nil;
                     // so the cell renders the heading ABOVE the card (not as internal title).
                     // Graph cards render their title internally (name label), so skip
                     // the headingIcon mechanism — clearing cs.title would lose the name.
-                    BOOL isGraphCard = [item.cardType isEqualToString:@"graph"];
+                    BOOL isGraphCard = [item.cardType isEqualToString:@"graph"] || [item.cardType isEqualToString:@"ipad-table"];
                     if (!isGraphCard && cs.icon.length > 0 && item.displayName.length > 0) {
                         item.customProperties = @{@"headingIcon": cs.icon};
                         // Clear the section title so it doesn't also show inside the card
@@ -1155,7 +1156,13 @@ static NSMutableSet<NSString *> *_HAUnsupportedCardLoggedTypes = nil;
     // - "custom:mini-graph-card": graph card with optional secondary entity values
     BOOL isComposite = [cardType isEqualToString:@"entities"] || [cardType isEqualToString:@"entity-filter"];
     NSString *compositeType = @"entities";
-    if ([cardType isEqualToString:@"entity-filter"]) {
+    if ([HAIPadTableConfig supportsType:cardType]) {
+        isComposite = YES;
+        compositeType = @"ipad-table";
+        NSMutableDictionary *props = [NSMutableDictionary dictionaryWithDictionary:section.customProperties ?: @{}];
+        props[@"ipadTable"] = [HAIPadTableConfig normalizeCard:card];
+        section.customProperties = props;
+    } else if ([cardType isEqualToString:@"entity-filter"]) {
         // Entity-filter card: store state_filter conditions for runtime filtering
         NSMutableDictionary *filterProps = section.customProperties
             ? [section.customProperties mutableCopy]
@@ -1264,7 +1271,7 @@ static NSMutableSet<NSString *> *_HAUnsupportedCardLoggedTypes = nil;
         if (graphProps.count > 0) {
             section.customProperties = [graphProps copy];
         }
-    } else if ([cardType isEqualToString:@"history-graph"] ||
+    } else if ([cardType isEqualToString:@"custom:ipad-graph"] || [cardType isEqualToString:@"history-graph"] ||
                [cardType isEqualToString:@"statistics-graph"]) {
         // HA built-in history-graph / statistics-graph: multi-entity graph
         isComposite = YES;
@@ -1274,8 +1281,9 @@ static NSMutableSet<NSString *> *_HAUnsupportedCardLoggedTypes = nil;
         // hours_to_show determines the time window (default 24)
         NSNumber *hours = card[@"hours_to_show"];
         if ([hours isKindOfClass:[NSNumber class]]) {
-            graphProps[@"hours_to_show"] = hours;
+            graphProps[@"hours_to_show"] = [cardType isEqualToString:@"custom:ipad-graph"] ? @(MAX(1, MIN(168, hours.integerValue))) : hours;
         }
+        if ([card[@"show"] isKindOfClass:[NSDictionary class]]) graphProps[@"show"] = card[@"show"];
         // Store per-entity name overrides
         NSArray *rawEntities = card[@"entities"];
         if ([rawEntities isKindOfClass:[NSArray class]]) {
@@ -1289,6 +1297,8 @@ static NSMutableSet<NSString *> *_HAUnsupportedCardLoggedTypes = nil;
                                                                       forEntityId:dict[@"entity"]
                                                                           context:nameContext];
                     if (cfgName.length > 0) cfg[@"name"] = cfgName;
+                    if ([dict[@"color"] isKindOfClass:[NSString class]]) cfg[@"color"] = dict[@"color"];
+                    for (NSString *key in @[@"show_graph", @"show_state"]) if ([dict[key] isKindOfClass:[NSNumber class]]) cfg[key] = dict[key];
                     [entityConfigs addObject:[cfg copy]];
                 } else if ([entry isKindOfClass:[NSString class]]) {
                     [entityConfigs addObject:@{@"entity": entry}];
@@ -1847,7 +1857,8 @@ static NSMutableSet<NSString *> *_HAUnsupportedCardLoggedTypes = nil;
         BOOL hasTitle = HASafeDictStringOrNil(card, @"title").length > 0;
         return @{@"columns": @12, @"rows": @6, @"min_columns": @6, @"min_rows": @(hasTitle ? 4 : 3)};
     }
-    if ([type isEqualToString:@"history-graph"]) {
+    if ([HAIPadTableConfig supportsType:type]) return @{@"columns": @"full", @"rows": @"auto", @"min_columns": @6};
+    if ([type isEqualToString:@"custom:ipad-graph"] || [type isEqualToString:@"history-graph"]) {
         return @{@"columns": @12, @"min_columns": @6, @"min_rows": @2};
     }
     if ([type isEqualToString:@"statistics-graph"]) {
@@ -2061,6 +2072,7 @@ static NSMutableSet<NSString *> *_HAUnsupportedCardLoggedTypes = nil;
     // Mirrors the containsString:/isEqualToString: checks used throughout this
     // file to route specific custom:* card types to dedicated rendering —
     // keep this list in sync whenever one of those checks changes.
+    if ([HAIPadTableConfig supportsType:cardType] || [cardType isEqualToString:@"custom:ipad-graph"]) return YES;
     if ([cardType containsString:@"camera"]) return YES;             // custom:advanced-camera-card, etc.
     if ([cardType containsString:@"mini-graph"]) return YES;         // custom:mini-graph-card
     if ([cardType containsString:@"badge"]) return YES;              // custom:badge-card
@@ -2143,6 +2155,12 @@ static NSMutableSet<NSString *> *_HAUnsupportedCardLoggedTypes = nil;
 
     NSMutableArray<NSDictionary *> *results = [NSMutableArray array];
     NSString *type = HASafeDictStringOrNil(card, @"type");
+
+    if ([HAIPadTableConfig supportsType:type]) {
+        for (NSString *eid in [HAIPadTableConfig entityIds:[HAIPadTableConfig normalizeCard:card]]) [results addObject:@{@"entity_id": eid}];
+        return results;
+    }
+    if ([type isEqualToString:@"custom:ipad-camera"] && ![HASafeDictStringOrNil(card, @"entity") hasPrefix:@"camera."]) return @[];
 
     // Recursive: horizontal-stack, vertical-stack, grid
     if ([type isEqualToString:@"horizontal-stack"] ||

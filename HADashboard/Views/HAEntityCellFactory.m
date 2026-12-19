@@ -35,6 +35,7 @@
 #import "HAGaugeCardCell.h"
 #import "HACalendarCardCell.h"
 #import "HAGlanceCardCell.h"
+#import "HAIPadTableCell.h"
 #import "HAWaterHeaterEntityCell.h"
 #import "HAEntityCardCell.h"
 #import "HAStatisticCardCell.h"
@@ -132,6 +133,7 @@ static NSString *const kLogbookCardCellId   = @"HALogbookCardCell";
     [collectionView registerClass:[HATileEntityCell class]       forCellWithReuseIdentifier:kTileCellId];
     [collectionView registerClass:[HAGaugeCardCell class]       forCellWithReuseIdentifier:kGaugeCardCellId];
     [collectionView registerClass:[HACalendarCardCell class]   forCellWithReuseIdentifier:kCalendarCardCellId];
+    [collectionView registerClass:[HAIPadTableCell class] forCellWithReuseIdentifier:@"HAIPadTableCell"];
     [collectionView registerClass:[HAGlanceCardCell class]    forCellWithReuseIdentifier:kGlanceCardCellId];
     [collectionView registerClass:[HAWaterHeaterEntityCell class] forCellWithReuseIdentifier:kWaterHeaterCellId];
     [collectionView registerClass:[HAEntityCardCell class]       forCellWithReuseIdentifier:kEntityCardCellId];
@@ -262,6 +264,8 @@ static NSString *const kLogbookCardCellId   = @"HALogbookCardCell";
     if ([cardType isEqualToString:HAUnsupportedCardType]) {
         return kUnsupportedCardCellId;
     }
+    if ([cardType isEqualToString:@"ipad-table"]) return @"HAIPadTableCell";
+    if ([cardType isEqualToString:@"custom:ipad-camera"]) return kCameraCellId;
     // Card-type-aware routing: specific card types override domain-based lookup
     if ([cardType isEqualToString:@"entities"]) {
         return kEntitiesCardCellId;

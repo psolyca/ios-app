@@ -32,6 +32,7 @@
 #import "HAClockWeatherCell.h"
 #import "HAClockCardCell.h"
 #import "HAGlanceCardCell.h"
+#import "HAIPadTableCell.h"
 #import "HAAction.h"
 #import "HAActionDispatcher.h"
 #import "HAMarkdownCardCell.h"
@@ -866,6 +867,8 @@ static const CGFloat kRowUnitHeight = 56.0;
         // Badge widths follow state text, so rows can wrap differently.
         if (stateDependentHeight) *stateDependentHeight = YES;
         return [HABadgeRowCell preferredHeightForSection:entSection entities:allEntities width:itemWidth];
+    } else if ([item.cardType isEqualToString:@"ipad-table"]) {
+        return [HAIPadTableCell preferredHeightForSection:item.entitiesSection ?: section width:itemWidth] + headingExtra;
     } else if ([item.cardType isEqualToString:@"glance"]) {
         HADashboardConfigSection *entSection = item.entitiesSection ?: section;
         return [HAGlanceCardCell preferredHeightForSection:entSection width:itemWidth configItem:item] + headingExtra;
@@ -1490,6 +1493,7 @@ static inline NSString *HANormalizeState(id val) {
             // Map entity IDs from the item's nested entitiesSection
             // (entities cards, badges, graphs store child IDs here)
             HADashboardConfigSection *entSection = item.entitiesSection;
+            if (!entSection && ([item.cardType isEqualToString:@"ipad-table"] || [item.cardType isEqualToString:@"graph"])) entSection = section;
             if (entSection.entityIds.count > 0) {
                 for (NSString *eid in entSection.entityIds) {
                     if (!map[eid]) map[eid] = [NSMutableArray array];
@@ -2110,6 +2114,8 @@ static inline NSString *HANormalizeState(id val) {
                 [weakSelf performBadgeAction:actionType forEntity:badgeEntity badgeConfig:badgeConfig];
             }
             : nil;
+    } else if ([cell isKindOfClass:[HAIPadTableCell class]]) {
+        [(HAIPadTableCell *)cell configureWithSection:item.entitiesSection ?: section entities:allEntities];
     } else if ([cell isKindOfClass:[HAGlanceCardCell class]]) {
         HADashboardConfigSection *entSection = item.entitiesSection ?: section;
         [(HAGlanceCardCell *)cell configureWithSection:entSection entities:allEntities configItem:item];
@@ -2414,7 +2420,7 @@ isFullWidthItemAtIndexPath:(NSIndexPath *)indexPath {
     }
 
     // Glance: handled by HAGlanceCardCell's own tap gestures
-    if ([ct isEqualToString:@"glance"]) return;
+    if ([ct isEqualToString:@"glance"] || [ct isEqualToString:@"ipad-table"]) return;
 
     // Graph cards: resolve primary entity from section
     if ([ct isEqualToString:@"graph"]) return;
@@ -2693,7 +2699,7 @@ isFullWidthItemAtIndexPath:(NSIndexPath *)indexPath {
     if ([ct isEqualToString:@"badges"]) return;
 
     // Glance card: handled by HAGlanceCardCell's own gesture recognizers
-    if ([ct isEqualToString:@"glance"]) return;
+    if ([ct isEqualToString:@"glance"] || [ct isEqualToString:@"ipad-table"]) return;
 
     // Calendar card: no entity detail for calendar entities
     if ([ct isEqualToString:@"calendar"]) return;
@@ -2955,7 +2961,9 @@ isFullWidthItemAtIndexPath:(NSIndexPath *)indexPath {
 
         HADashboardConfigSection *section = [self sectionAtIndex:ip.section];
 
-        if ([cell isKindOfClass:[HABadgeRowCell class]]) {
+        if ([cell isKindOfClass:[HAIPadTableCell class]]) {
+            [(HAIPadTableCell *)cell configureWithSection:item.entitiesSection ?: section entities:allEntities];
+        } else if ([cell isKindOfClass:[HABadgeRowCell class]]) {
             HADashboardConfigSection *entSection = item.entitiesSection ?: section;
             [(HABadgeRowCell *)cell configureWithSection:entSection entities:allEntities];
         } else if ([cell isKindOfClass:[HAGraphCardCell class]]) {
@@ -2966,6 +2974,7 @@ isFullWidthItemAtIndexPath:(NSIndexPath *)indexPath {
             } else {
                 [(HAGraphCardCell *)cell configureWithEntity:entity item:item];
             }
+            [(HAGraphCardCell *)cell beginLoading];
         } else if ([cell isKindOfClass:[HAEntitiesCardCell class]]) {
             HADashboardConfigSection *entSection = item.entitiesSection ?: section;
             [(HAEntitiesCardCell *)cell configureWithSection:entSection entities:allEntities configItem:item];
