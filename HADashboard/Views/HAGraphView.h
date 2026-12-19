@@ -45,6 +45,11 @@
 /// Show axis labels (time on bottom, values on left). Default NO.
 @property (nonatomic, assign) BOOL showAxisLabels;
 
+/// Optional card precision override; nil preserves unit-specific/default precision.
+@property (nonatomic, copy) NSNumber *displayDecimals;
+/// Unit of a single-series card, used only for value formatting.
+@property (nonatomic, copy) NSString *displayUnit;
+
 /// Delegate for inspection events.
 @property (nonatomic, weak) id<HAGraphViewDelegate> delegate;
 

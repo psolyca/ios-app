@@ -1228,6 +1228,7 @@ static NSMutableSet<NSString *> *_HAUnsupportedCardLoggedTypes = nil;
         }
         // Pass mini-graph-card config to section customProperties for rendering
         NSMutableDictionary *graphProps = [NSMutableDictionary dictionary];
+        if ([card[@"decimals"] isKindOfClass:[NSNumber class]]) graphProps[@"decimals"] = card[@"decimals"];
         if ([card[@"show"] isKindOfClass:[NSDictionary class]]) {
             graphProps[@"show"] = card[@"show"];
         }
@@ -1278,6 +1279,7 @@ static NSMutableSet<NSString *> *_HAUnsupportedCardLoggedTypes = nil;
         compositeType = @"graph";
         // history-graph uses "title" (already captured in sectionTitle/section.title)
         NSMutableDictionary *graphProps = [NSMutableDictionary dictionary];
+        if ([card[@"decimals"] isKindOfClass:[NSNumber class]]) graphProps[@"decimals"] = card[@"decimals"];
         // hours_to_show determines the time window (default 24)
         NSNumber *hours = card[@"hours_to_show"];
         if ([hours isKindOfClass:[NSNumber class]]) {
@@ -1559,6 +1561,7 @@ static NSMutableSet<NSString *> *_HAUnsupportedCardLoggedTypes = nil;
 
             // Extract custom properties from the card config (merge with existing, e.g. headingIcon)
             NSMutableDictionary *props = [NSMutableDictionary dictionaryWithDictionary:item.customProperties ?: @{}];
+            if ([card[@"decimals"] isKindOfClass:[NSNumber class]]) props[@"decimals"] = card[@"decimals"];
             NSDictionary *dimensions = card[@"dimensions"];
             if ([dimensions isKindOfClass:[NSDictionary class]]) {
                 if (dimensions[@"height"]) props[@"height"] = dimensions[@"height"];

@@ -174,6 +174,16 @@
 
 #pragma mark - Number Formatting
 
++ (NSInteger)displayDecimalsForUnit:(NSString *)unit configuredDecimals:(id)configuredDecimals defaultDecimals:(NSInteger)defaultDecimals {
+    if ([configuredDecimals isKindOfClass:[NSNumber class]]) {
+        double value = [configuredDecimals doubleValue];
+        if (isfinite(value)) return (NSInteger)MAX(0.0, MIN(6.0, value));
+    }
+    NSString *normalized = [[unit stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] lowercaseString];
+    if ([normalized isEqualToString:@"w"] || [normalized isEqualToString:@"вт"]) return 0;
+    return defaultDecimals;
+}
+
 + (NSString *)formattedNumberString:(double)value decimals:(NSInteger)decimals {
     // Round via string formatting to avoid IEEE 754 precision artifacts
     NSString *fmt = [NSString stringWithFormat:@"%%.%ldf", (long)decimals];

@@ -42,7 +42,8 @@
 - (void)configureWithEntity:(HAEntity *)entity configItem:(HADashboardConfigItem *)configItem {
     [super configureWithEntity:entity configItem:configItem];
 
-    self.valueLabel.text = [HAEntityDisplayHelper formattedStateForEntity:entity decimals:2];
+    NSInteger decimals = [HAEntityDisplayHelper displayDecimalsForUnit:entity.unitOfMeasurement configuredDecimals:configItem.customProperties[@"decimals"] defaultDecimals:2];
+    self.valueLabel.text = [HAEntityDisplayHelper formattedStateForEntity:entity decimals:decimals];
     self.unitLabel.text = [entity unitOfMeasurement] ?: @"";
 
     // Color code binary sensors

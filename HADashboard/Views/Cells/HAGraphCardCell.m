@@ -202,6 +202,8 @@ static NSArray<UIColor *> *sColorPalette;
     self.showExtrema = NO;
     self.showAverage = NO;
     self.hoursToShow = 0;
+    self.graphView.displayDecimals = nil;
+    self.graphView.displayUnit = nil;
 
     // Reset icon layout
     NSLayoutConstraint *toIcon = objc_getAssociatedObject(self, "nameLeadingToIcon");
@@ -225,6 +227,8 @@ static NSArray<UIColor *> *sColorPalette;
 - (void)configureWithEntity:(HAEntity *)entity item:(HADashboardConfigItem *)item {
     if (!entity) return;
     self.currentEntityId = entity.entityId;
+    self.graphView.displayDecimals = item.customProperties[@"decimals"];
+    self.graphView.displayUnit = entity.unitOfMeasurement;
 
     self.nameLabel.text = [HAEntityDisplayHelper displayNameForEntity:entity configItem:item nameOverride:nil];
 
@@ -243,9 +247,8 @@ static NSArray<UIColor *> *sColorPalette;
         }];
     } else {
         // Current value + unit
-        NSString *state = entity.state;
         NSString *unit = entity.unitOfMeasurement;
-        self.valueLabel.text = state;
+        self.valueLabel.text = [self displayValueForEntity:entity];
         self.unitLabel.text = unit;
 
         // Set graph color based on entity type
@@ -260,6 +263,7 @@ static NSArray<UIColor *> *sColorPalette;
     if (!section || section.entityIds.count == 0) return;
 
     NSDictionary *props = section.customProperties;
+    self.graphView.displayDecimals = props[@"decimals"];
     NSArray *entityConfigs = props[@"entityConfigs"];
 
     // Parse display config: which entities show graph, which show state only
@@ -341,6 +345,7 @@ static NSArray<UIColor *> *sColorPalette;
     NSString *primaryId = graphEntityIds.firstObject;
     HAEntity *primary = allEntities[primaryId];
     self.currentEntityId = primaryId;
+    self.graphView.displayUnit = primary.unitOfMeasurement;
 
     // Icon from card config
     NSString *iconName = props[@"graphIcon"];
@@ -362,7 +367,7 @@ static NSArray<UIColor *> *sColorPalette;
 
     // Primary value — hide for timeline mode (state shown in bars)
     if (primary && !self.isTimelineMode) {
-        self.valueLabel.text = primary.state;
+        self.valueLabel.text = [self displayValueForEntity:primary];
         self.unitLabel.text = primary.unitOfMeasurement;
     } else if (self.isTimelineMode) {
         self.valueLabel.text = nil;
@@ -428,7 +433,8 @@ static NSArray<UIColor *> *sColorPalette;
         for (NSString *eid in secondaryIds) {
             HAEntity *ent = allEntities[eid];
             if (!ent) continue;
-            NSString *stateStr = [HAEntityDisplayHelper stateWithUnitForEntity:ent decimals:2];
+            NSInteger decimals = [HAEntityDisplayHelper displayDecimalsForUnit:ent.unitOfMeasurement configuredDecimals:self.graphView.displayDecimals defaultDecimals:2];
+            NSString *stateStr = [HAEntityDisplayHelper stateWithUnitForEntity:ent decimals:decimals];
             [lines addObject:stateStr];
         }
         if (lines.count > 0) {
@@ -439,6 +445,15 @@ static NSArray<UIColor *> *sColorPalette;
 
     // Defer history fetch until cell is visible (beginLoading)
     self.needsHistoryLoad = YES;
+}
+
+#pragma mark - Display Formatting
+
+- (NSString *)displayValueForEntity:(HAEntity *)entity {
+    NSString *state = entity.state;
+    if (![HAEntityDisplayHelper isNumericString:state] || !isfinite(state.doubleValue)) return state;
+    NSInteger decimals = [HAEntityDisplayHelper displayDecimalsForUnit:entity.unitOfMeasurement configuredDecimals:self.graphView.displayDecimals defaultDecimals:2];
+    return [HAEntityDisplayHelper formattedNumberString:state.doubleValue decimals:decimals];
 }
 
 #pragma mark - Color Helpers
@@ -659,15 +674,16 @@ static NSArray<UIColor *> *sColorPalette;
     }
     double avg = sum / points.count;
 
+    NSInteger decimals = [HAEntityDisplayHelper displayDecimalsForUnit:self.graphView.displayUnit configuredDecimals:self.graphView.displayDecimals defaultDecimals:1];
     NSMutableArray *parts = [NSMutableArray array];
     if (self.showExtrema) {
-        [parts addObject:[NSString stringWithFormat:@"Min: %.1f", minVal]];
+        [parts addObject:[NSString stringWithFormat:@"Min: %@", [HAEntityDisplayHelper formattedNumberString:minVal decimals:decimals]]];
     }
     if (self.showAverage) {
-        [parts addObject:[NSString stringWithFormat:@"Avg: %.1f", avg]];
+        [parts addObject:[NSString stringWithFormat:@"Avg: %@", [HAEntityDisplayHelper formattedNumberString:avg decimals:decimals]]];
     }
     if (self.showExtrema) {
-        [parts addObject:[NSString stringWithFormat:@"Max: %.1f", maxVal]];
+        [parts addObject:[NSString stringWithFormat:@"Max: %@", [HAEntityDisplayHelper formattedNumberString:maxVal decimals:decimals]]];
     }
 
     self.statsLabel.text = [parts componentsJoinedByString:@"  \u2022  "];

@@ -1,6 +1,7 @@
 #import "HAGraphView.h"
 #import "HAStrings.h"
 #import "HATheme.h"
+#import "HAEntityDisplayHelper.h"
 #import <sys/utsname.h>
 
 // Cached date formatters used by axis labels, tooltip, and gesture handlers.
@@ -1046,8 +1047,8 @@ static NSDateFormatter *sCachedTimeFmt(void) {
 
                 NSString *unit = group[@"unit"];
                 BOOL isLeftAxis = (gi == 0);
-                BOOL useIntegers = (valRange > 10.0);
-                NSString *fmt = useIntegers ? @"%.0f" : @"%.1f";
+                NSInteger decimals = [HAEntityDisplayHelper displayDecimalsForUnit:unit configuredDecimals:self.displayDecimals defaultDecimals:valRange > 10.0 ? 0 : 1];
+                NSString *fmt = [NSString stringWithFormat:@"%%.%ldf", (long)decimals];
 
                 // Position: left axis at left edge, subsequent axes stacked from right edge
                 CGFloat axisX = 0;
@@ -1102,8 +1103,8 @@ static NSDateFormatter *sCachedTimeFmt(void) {
             double valRange = maxVal - minVal;
             if (valRange < 0.0001) valRange = 1.0;
 
-            BOOL useIntegers = (valRange > 10.0);
-            NSString *fmt = useIntegers ? @"%.0f" : @"%.1f";
+            NSInteger decimals = [HAEntityDisplayHelper displayDecimalsForUnit:self.displayUnit configuredDecimals:self.displayDecimals defaultDecimals:valRange > 10.0 ? 0 : 1];
+            NSString *fmt = [NSString stringWithFormat:@"%%.%ldf", (long)decimals];
 
             NSUInteger valueCount = 5;
             for (NSUInteger i = 0; i < valueCount; i++) {
@@ -1273,7 +1274,8 @@ static NSDateFormatter *sCachedTimeFmt(void) {
                 if (points.count == 0) continue;
 
                 double val = [self interpolateValueAtTimestamp:timestamp fromPoints:points];
-                NSString *valStr = [NSString stringWithFormat:@"%.1f", val];
+                NSInteger decimals = [HAEntityDisplayHelper displayDecimalsForUnit:unit configuredDecimals:self.displayDecimals defaultDecimals:1];
+                NSString *valStr = [HAEntityDisplayHelper formattedNumberString:val decimals:decimals];
                 if (unit.length > 0) {
                     valStr = [NSString stringWithFormat:@"%@ %@", valStr, unit];
                 }
@@ -1341,7 +1343,7 @@ static NSDateFormatter *sCachedTimeFmt(void) {
             }
             if (points.count > 0) {
                 value = [self interpolateValueAtTimestamp:timestamp fromPoints:points];
-                valueText = [NSString stringWithFormat:@"%.1f", value];
+                valueText = [HAEntityDisplayHelper formattedNumberString:value decimals:[HAEntityDisplayHelper displayDecimalsForUnit:self.displayUnit configuredDecimals:self.displayDecimals defaultDecimals:1]];
             } else {
                 valueText = @"\u2014";
             }
@@ -1501,7 +1503,8 @@ static NSDateFormatter *sCachedTimeFmt(void) {
                     if (points.count == 0) continue;
 
                     double val = [self interpolateValueAtTimestamp:timestamp fromPoints:points];
-                    NSString *valStr = [NSString stringWithFormat:@"%.1f", val];
+                    NSInteger decimals = [HAEntityDisplayHelper displayDecimalsForUnit:unit configuredDecimals:self.displayDecimals defaultDecimals:1];
+                    NSString *valStr = [HAEntityDisplayHelper formattedNumberString:val decimals:decimals];
                     if (unit.length > 0) {
                         valStr = [NSString stringWithFormat:@"%@ %@", valStr, unit];
                     }
@@ -1564,7 +1567,7 @@ static NSDateFormatter *sCachedTimeFmt(void) {
                 NSString *valueText = @"\u2014";
                 if (points.count > 0) {
                     double val = [self interpolateValueAtTimestamp:timestamp fromPoints:points];
-                    valueText = [NSString stringWithFormat:@"%.1f", val];
+                    valueText = [HAEntityDisplayHelper formattedNumberString:val decimals:[HAEntityDisplayHelper displayDecimalsForUnit:self.displayUnit configuredDecimals:self.displayDecimals defaultDecimals:1]];
                 }
 
                 self.tooltipValueLabel.text = valueText;

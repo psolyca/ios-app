@@ -19,6 +19,9 @@
                           entityId:(NSString *)entityId
                            section:(HADashboardConfigSection *)section;
 
+/// Card display precision: explicit numeric decimals (0–6), otherwise whole watts and the caller's default for other units.
++ (NSInteger)displayDecimalsForUnit:(NSString *)unit configuredDecimals:(id)configuredDecimals defaultDecimals:(NSInteger)defaultDecimals;
+
 /// Format the entity's state value with rounding.
 /// @param decimals Number of decimal places (1 for badges, 2 for detail views)
 + (NSString *)formattedStateForEntity:(HAEntity *)entity decimals:(NSInteger)decimals;

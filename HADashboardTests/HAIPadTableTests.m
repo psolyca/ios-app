@@ -5,6 +5,14 @@
 #import "HALovelaceParser.h"
 #import "HADashboardConfig.h"
 #import "HAEntityCellFactory.h"
+#import "HAEntityDisplayHelper.h"
+#import "HASensorEntityCell.h"
+#import "HAGraphCardCell.h"
+#import "HAGraphView.h"
+
+@interface HAGraphCardCell (PowerPrecisionTesting)
+- (void)updateStatsFromPoints:(NSArray *)points;
+@end
 
 @interface HAIPadTableTests : XCTestCase
 @end
@@ -61,6 +69,56 @@
     XCTAssertEqualObjects(cfg.items[1].entityId, @"camera.front");
     XCTAssertEqualObjects([HAEntityCellFactory reuseIdentifierForEntity:nil cardType:@"custom:ipad-camera"], @"HACameraEntityCell");
 }
+- (void)testPowerDisplayPrecision {
+    HAEntity *power = [self entity:@"sensor.power" state:@"539.599975585938" unit:@"W"];
+    NSInteger decimals = [HAEntityDisplayHelper displayDecimalsForUnit:power.unitOfMeasurement configuredDecimals:nil defaultDecimals:2];
+    XCTAssertEqual(decimals, 0);
+    XCTAssertEqualObjects([HAEntityDisplayHelper formattedStateForEntity:power decimals:decimals], @"540");
+    XCTAssertEqualObjects(power.state, @"539.599975585938");
+    XCTAssertEqual([HAEntityDisplayHelper displayDecimalsForUnit:@"Вт" configuredDecimals:nil defaultDecimals:2], 0);
+    XCTAssertEqual([HAEntityDisplayHelper displayDecimalsForUnit:@"°C" configuredDecimals:nil defaultDecimals:2], 2);
+    XCTAssertEqual([HAEntityDisplayHelper displayDecimalsForUnit:@"kWh" configuredDecimals:nil defaultDecimals:2], 2);
+    XCTAssertEqual([HAEntityDisplayHelper displayDecimalsForUnit:@"W" configuredDecimals:@1 defaultDecimals:2], 1);
+    XCTAssertEqual([HAEntityDisplayHelper displayDecimalsForUnit:@"W" configuredDecimals:@-5 defaultDecimals:2], 0);
+    XCTAssertEqual([HAEntityDisplayHelper displayDecimalsForUnit:@"W" configuredDecimals:@99 defaultDecimals:2], 6);
+}
+
+- (void)testGraphAndSensorDisplayWholeWatts {
+    HAEntity *power = [self entity:@"sensor.power" state:@"539.599975585938" unit:@"W"];
+    HALovelaceView *v = [[HALovelaceView alloc] init];
+    v.rawCards = @[@{@"type": @"custom:ipad-graph", @"title": @"Power", @"entities": @[@"sensor.power"],
+                    @"show": @{@"extrema": @YES, @"average": @YES}},
+                   @{@"type": @"sensor", @"entity": @"sensor.power"}];
+    HADashboardConfig *cfg = [HALovelaceParser dashboardConfigFromView:v columns:3];
+    HAGraphCardCell *graph = [[HAGraphCardCell alloc] initWithFrame:CGRectMake(0, 0, 300, 180)];
+    [graph configureWithSection:cfg.sections.firstObject entities:@{@"sensor.power": power}];
+    XCTAssertEqualObjects([(UILabel *)[graph valueForKey:@"valueLabel"] text], @"540");
+    HAGraphView *graphView = [graph valueForKey:@"graphView"];
+    XCTAssertEqualObjects(graphView.displayUnit, @"W");
+    NSArray *points = @[@{@"value": @327.4, @"timestamp": @1}, @{@"value": @540.2, @"timestamp": @2}];
+    [graph updateStatsFromPoints:points];
+    NSString *stats = [(UILabel *)[graph valueForKey:@"statsLabel"] text];
+    XCTAssertTrue([stats containsString:@"Min: 327"]);
+    XCTAssertTrue([stats containsString:@"Avg: 434"]);
+    XCTAssertTrue([stats containsString:@"Max: 540"]);
+    XCTAssertEqualObjects(points[0][@"value"], @327.4);
+    HASensorEntityCell *sensor = [[HASensorEntityCell alloc] initWithFrame:CGRectMake(0, 0, 300, 100)];
+    [sensor configureWithEntity:power configItem:cfg.items.lastObject];
+    XCTAssertEqualObjects([(UILabel *)[sensor valueForKey:@"valueLabel"] text], @"540");
+    HAEntity *missing = [self entity:@"sensor.power" state:@"unavailable" unit:@"W"];
+    [graph configureWithSection:cfg.sections.firstObject entities:@{@"sensor.power": missing}];
+    XCTAssertEqualObjects([(UILabel *)[graph valueForKey:@"valueLabel"] text], @"unavailable");
+}
+
+- (void)testCardDecimalsOverridePassesThroughParser {
+    HALovelaceView *v = [[HALovelaceView alloc] init];
+    v.rawCards = @[@{@"type": @"custom:ipad-graph", @"entities": @[@"sensor.power"], @"decimals": @0},
+                   @{@"type": @"sensor", @"entity": @"sensor.other", @"decimals": @0}];
+    HADashboardConfig *cfg = [HALovelaceParser dashboardConfigFromView:v columns:3];
+    XCTAssertEqualObjects(cfg.sections.firstObject.customProperties[@"decimals"], @0);
+    XCTAssertEqualObjects(cfg.items.lastObject.customProperties[@"decimals"], @0);
+}
+
 - (void)testMalformedTable {
     NSDictionary *c = [HAIPadTableConfig normalizeCard:@{@"type": @"custom:ipad-table", @"rows": @[[NSNull null]], @"headers": @[@4]}];
     XCTAssertEqual([HAIPadTableConfig entityIds:c].count, 0u);
