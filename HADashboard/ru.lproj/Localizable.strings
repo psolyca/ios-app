@@ -385,3 +385,19 @@
 "panel.sound.import" = "Импортировать MP3, WAV или M4A";
 "panel.sound.limit" = "Локальный файл: до 10 МБ и 60 секунд.";
 "panel.sound.import_error" = "Не удалось импортировать звук";
+
+
+/* Intercom */
+"intercom.incoming" = "Входящий звонок";
+"intercom.camera_unavailable" = "Камера недоступна";
+"intercom.open" = "Открыть дверь";
+"intercom.answer" = "Начать разговор";
+"intercom.end" = "Завершить";
+"intercom.confirm_open" = "Подтвердить открытие";
+"intercom.close" = "Закрыть окно";
+"intercom.sending" = "Отправка команды…";
+"intercom.offline" = "Для действий требуется локальное подключение к Home Assistant";
+"intercom.talking" = "Разговор";
+"intercom.audio_unavailable" = "Двусторонний звук не настроен";
+"intercom.action_failed" = "Не удалось подтвердить команду";
+"intercom.action_sent" = "Запрос на открытие отправлен";

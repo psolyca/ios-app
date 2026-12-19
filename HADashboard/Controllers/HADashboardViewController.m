@@ -85,6 +85,7 @@ static NSString * const kSectionHeaderReuseId = @"HASectionHeader";
 @property (nonatomic, strong) CAGradientLayer *backgroundGradient;
 @property (nonatomic, strong) HABottomSheetTransitioningDelegate *bottomSheetDelegate;
 @property (nonatomic, strong) UILongPressGestureRecognizer *longPressGesture;
+@property (nonatomic, strong) UIPanGestureRecognizer *viewPagingPan;
 /// Heights last handed to the layout for items whose height depends on
 /// entity state or attributes (light, media player, alarm keypad, badge
 /// rows), keyed by index path: @[height, itemWidth]. An entity update that
@@ -216,6 +217,13 @@ static NSString * const kSectionHeaderReuseId = @"HASectionHeader";
             }
         }
     }
+
+    // A horizontal swipe moves between actual Lovelace views, even in kiosk mode.
+    self.viewPagingPan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(handleViewPaging:)];
+    self.viewPagingPan.maximumNumberOfTouches = 1;
+    self.viewPagingPan.delegate = self;
+    [self.collectionView addGestureRecognizer:self.viewPagingPan];
+    [self.collectionView.panGestureRecognizer requireGestureRecognizerToFail:self.viewPagingPan];
 
     // Long press on collection view cells: open entity detail
     self.longPressGesture = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(handleLongPress:)];
@@ -2062,11 +2070,37 @@ static inline NSString *HANormalizeState(id val) {
     }
 }
 
-- (void)viewPickerChanged:(UISegmentedControl *)sender {
+- (void)stopVisibleCameraStreams {
+    for (UICollectionViewCell *cell in self.collectionView.visibleCells) {
+        if ([cell isKindOfClass:[HACameraEntityCell class]]) [(HACameraEntityCell *)cell cancelLoading];
+    }
+}
+- (void)selectDashboardViewAtIndex:(NSUInteger)index {
+    if (index >= self.lovelaceDashboard.views.count || self.selectedViewIndex == index) return;
+    [self stopVisibleCameraStreams];
     [HAHaptics selectionChanged];
-    self.selectedViewIndex = (NSUInteger)sender.selectedSegmentIndex;
+    self.selectedViewIndex = index;
+    self.viewPicker.selectedSegmentIndex = (NSInteger)index;
     [self saveSelectedViewSelection];
+    [self.collectionView setContentOffset:CGPointZero animated:NO];
     [self rebuildDashboard];
+}
+- (void)viewPickerChanged:(UISegmentedControl *)sender {
+    if (sender.selectedSegmentIndex >= 0) [self selectDashboardViewAtIndex:(NSUInteger)sender.selectedSegmentIndex];
+}
+- (void)handleViewPaging:(UIPanGestureRecognizer *)gesture {
+    if (gesture.state != UIGestureRecognizerStateEnded) return;
+    CGPoint delta = [gesture translationInView:self.collectionView];
+    if (fabs(delta.x) < 60 || fabs(delta.x) < fabs(delta.y) * 1.5) return;
+    NSInteger next = (NSInteger)self.selectedViewIndex + (delta.x < 0 ? 1 : -1);
+    if (next >= 0) [self selectDashboardViewAtIndex:(NSUInteger)next];
+}
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer shouldReceiveTouch:(UITouch *)touch {
+    if (gestureRecognizer != self.viewPagingPan && gestureRecognizer != self.doubleTapGesture) return YES;
+    for (UIView *view = touch.view; view && view != self.collectionView; view = view.superview) {
+        if ([view isKindOfClass:[UIControl class]] || [view isKindOfClass:[UIScrollView class]]) return NO;
+    }
+    return YES;
 }
 
 #pragma mark - UICollectionViewDataSource
@@ -2516,10 +2550,7 @@ isFullWidthItemAtIndexPath:(NSIndexPath *)indexPath {
         HALovelaceView *view = dashboard.views[i];
         if ([view.path isEqualToString:viewPath] ||
             [view.title.lowercaseString isEqualToString:viewPath.lowercaseString]) {
-            self.selectedViewIndex = i;
-            self.viewPicker.selectedSegmentIndex = (NSInteger)i;
-            [self saveSelectedViewSelection];
-            [self rebuildDashboard];
+            [self selectDashboardViewAtIndex:i];
             return;
         }
     }
@@ -2527,10 +2558,7 @@ isFullWidthItemAtIndexPath:(NSIndexPath *)indexPath {
     // Try as numeric index
     NSInteger idx = [viewPath integerValue];
     if (idx > 0 && (NSUInteger)idx < dashboard.views.count) {
-        self.selectedViewIndex = (NSUInteger)idx;
-        self.viewPicker.selectedSegmentIndex = (NSInteger)idx;
-        [self saveSelectedViewSelection];
-        [self rebuildDashboard];
+        [self selectDashboardViewAtIndex:(NSUInteger)idx];
     }
 }
 
@@ -2544,15 +2572,24 @@ isFullWidthItemAtIndexPath:(NSIndexPath *)indexPath {
     HADashboardConfigItem *item = [self itemAtIndexPath:indexPath];
     if (!item) return;
 
-    // Only fire if double_tap_action is actually configured
+    // Camera cells default to fullscreen; explicit Lovelace actions take precedence.
     NSDictionary *doubleTapConfig = item.customProperties[@"double_tap_action"];
-    if (!doubleTapConfig) return;
+    if (!doubleTapConfig) {
+        UICollectionViewCell *cell = [self.collectionView cellForItemAtIndexPath:indexPath];
+        if ([cell isKindOfClass:[HACameraEntityCell class]]) [(HACameraEntityCell *)cell openFullscreen];
+        return;
+    }
 
     HAEntity *entity = [[HAConnectionManager sharedManager] entityForId:item.entityId];
     [self executeActionType:@"double_tap_action" forEntity:entity configProperties:item.customProperties];
 }
 
 - (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gestureRecognizer {
+    if (gestureRecognizer == self.viewPagingPan) {
+        if (self.lovelaceDashboard.views.count < 2) return NO;
+        CGPoint velocity = [self.viewPagingPan velocityInView:self.collectionView];
+        return fabs(velocity.x) > fabs(velocity.y) * 1.5;
+    }
     if (gestureRecognizer != self.doubleTapGesture) return YES;
 
     // Only allow the double-tap gesture to begin if the tapped cell has
@@ -2565,7 +2602,8 @@ isFullWidthItemAtIndexPath:(NSIndexPath *)indexPath {
     HADashboardConfigItem *item = [self itemAtIndexPath:indexPath];
     if (!item) return NO;
 
-    return item.customProperties[@"double_tap_action"] != nil;
+    return item.customProperties[@"double_tap_action"] != nil ||
+        [[self.collectionView cellForItemAtIndexPath:indexPath] isKindOfClass:[HACameraEntityCell class]];
 }
 
 #pragma mark - Long Press (Quick Toggle)

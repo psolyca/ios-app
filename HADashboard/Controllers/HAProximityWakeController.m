@@ -2,6 +2,7 @@
 #import "HADisplaySchedule.h"
 #import "HAAuthManager.h"
 #import "HAAlertCenter.h"
+#import "HAIntercomCenter.h"
 #include <math.h>
 
 NSString *const HAWindowUserDidInteractNotification = @"HAWindowUserDidInteractNotification";
@@ -111,7 +112,7 @@ static const NSTimeInterval kWakeDuration = 0.35;
     [nc addObserver:self selector:@selector(alertHoldChanged:) name:HADisplayAlertHoldNotification object:nil];
     self.alertHeld = NO;
     [self applyMode];
-    if ([HAAlertCenter sharedCenter].wakeHeld) [self beginAlertHold];
+    if ([HAAlertCenter sharedCenter].wakeHeld || [HAIntercomCenter sharedCenter].wakeHeld) [self beginAlertHold];
 }
 
 - (void)stop {
@@ -255,7 +256,7 @@ static const NSTimeInterval kWakeDuration = 0.35;
 }
 
 - (void)alertHoldChanged:(NSNotification *)note {
-    if ([note.userInfo[@"held"] boolValue]) { [self beginAlertHold]; return; }
+    if ([note.userInfo[@"held"] boolValue] || [HAAlertCenter sharedCenter].wakeHeld || [HAIntercomCenter sharedCenter].wakeHeld) { [self beginAlertHold]; return; }
     if (!self.alertHeld) return;
     self.alertHeld = NO;
     if (!self.foreground) return;
@@ -330,7 +331,7 @@ static const NSTimeInterval kWakeDuration = 0.35;
 
 - (void)appDidBecomeActive:(NSNotification *)note {
     self.foreground = YES;
-    if ([HAAlertCenter sharedCenter].wakeHeld) [self beginAlertHold];
+    if ([HAAlertCenter sharedCenter].wakeHeld || [HAIntercomCenter sharedCenter].wakeHeld) [self beginAlertHold];
     else [self applyMode];
 }
 

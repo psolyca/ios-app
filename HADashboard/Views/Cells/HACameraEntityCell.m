@@ -45,6 +45,7 @@ static const NSInteger kSnapshotPromotionMaxIndex = 3;
 @property (nonatomic, strong) UIButton *cameraPowerButton;
 @property (nonatomic, strong) UIButton *cameraSnapshotButton;
 @property (nonatomic, strong) UIButton *cameraFullscreenButton;
+@property (nonatomic, assign) BOOL previewLoadingAllowed;
 @property (nonatomic, strong) UIButton *cameraVolumeButton; // grid volume toggle (HLS only)
 
 // Overlay action buttons
@@ -72,6 +73,7 @@ static const NSInteger kSnapshotPromotionMaxIndex = 3;
 // Fullscreen mirror — when set, frames update both snapshotView and this view.
 // Strong ref: the weak reference was zeroed during modal presentation animation.
 @property (nonatomic, strong) UIImageView *fullscreenImageView;
+@property (nonatomic, weak) UIViewController *fullscreenController;
 @property (nonatomic, assign) NSUInteger frameCount; // diagnostic counter
 
 // LIVE badge tracking — only show when frames are actually being delivered
@@ -384,8 +386,9 @@ static HACameraStreamMode currentStreamMode(void) {
     NSInteger features = [entity supportedFeatures];
     BOOL supportsOnOff = (features & 1) != 0;
     BOOL powerVisible = supportsOnOff && entity.isAvailable;
-    self.cameraPowerButton.hidden = !powerVisible;
-    self.cameraSnapshotButton.hidden = !entity.isAvailable;
+    self.cameraPowerButton.hidden = !powerVisible || self.intercomPreview;
+    self.cameraSnapshotButton.hidden = !entity.isAvailable || self.intercomPreview;
+    self.cameraFullscreenButton.hidden = self.intercomPreview;
     // Collapse snapshot button to left edge when power button is hidden
     self.snapAfterPowerConstraint.priority = powerVisible ? UILayoutPriorityDefaultHigh : UILayoutPriorityDefaultLow;
     self.snapAtEdgeConstraint.priority = powerVisible ? UILayoutPriorityDefaultLow : UILayoutPriorityDefaultHigh;
@@ -430,7 +433,10 @@ static HACameraStreamMode currentStreamMode(void) {
     return [super hitTest:point withEvent:event];
 }
 
-- (void)cameraFullscreenTapped {
+- (void)cameraFullscreenTapped { [self openFullscreen]; }
+
+- (void)openFullscreen {
+    if (self.intercomPreview || self.fullscreenController || !self.entity.isAvailable) return;
     HALogD(@"cam", @"Fullscreen tapped for %@", self.currentEntityId);
     if (!self.entity) return;
 
@@ -439,11 +445,12 @@ static HACameraStreamMode currentStreamMode(void) {
         if ([responder isKindOfClass:[UIViewController class]]) break;
     }
     UIViewController *vc = (UIViewController *)responder;
-    if (!vc) return;
+    if (!vc || vc.presentedViewController) return;
 
     UIViewController *fullscreen = [[UIViewController alloc] init];
     fullscreen.modalPresentationStyle = UIModalPresentationFullScreen;
     fullscreen.view.backgroundColor = [UIColor blackColor];
+    self.fullscreenController = fullscreen;
 
     // For HLS: move the AVPlayerLayer to fullscreen view
     // For MJPEG/snapshot: mirror frames via fullscreenImageView property
@@ -452,6 +459,10 @@ static HACameraStreamMode currentStreamMode(void) {
     imageView.frame = fullscreen.view.bounds;
     imageView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     [fullscreen.view addSubview:imageView];
+    imageView.userInteractionEnabled = YES;
+    UITapGestureRecognizer *closeOnDoubleTap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(dismissFullscreenDoubleTap:)];
+    closeOnDoubleTap.numberOfTapsRequired = 2;
+    [imageView addGestureRecognizer:closeOnDoubleTap];
 
     // For HLS: create a SECOND AVPlayerLayer on the same AVPlayer.
     // One AVPlayer renders to multiple layers independently.
@@ -551,14 +562,21 @@ static HACameraStreamMode currentStreamMode(void) {
     }];
 }
 
-- (void)dismissFullscreenButton:(UIButton *)sender {
+- (void)dismissFullscreenButton:(UIButton *)sender { [self dismissFullscreen]; }
+- (void)dismissFullscreenDoubleTap:(UITapGestureRecognizer *)gesture { [self dismissFullscreen]; }
+- (void)dismissFullscreen {
+    UIViewController *presented = self.fullscreenController;
+    if (!presented || presented.isBeingDismissed) return;
     self.fullscreenImageView = nil;
     // Always re-mute when returning to grid view
     if (self.hlsPlayer) {
         self.hlsPlayer.volume = 0;
     }
-    UIViewController *presented = sender.window.rootViewController.presentedViewController;
-    [presented dismissViewControllerAnimated:YES completion:nil];
+    [presented dismissViewControllerAnimated:YES completion:^{
+        self.fullscreenController = nil;
+        if (self.window) [self beginLoading];
+        else [self cancelLoading];
+    }];
 }
 
 - (void)fullscreenMuteToggled:(UIButton *)sender {
@@ -1160,7 +1178,7 @@ static HACameraStreamMode currentStreamMode(void) {
 
     // Apply volume: if global mute is OFF, play audio at per-camera volume
     BOOL globalMute = [[HAAuthManager sharedManager] cameraGlobalMute];
-    if (globalMute) {
+    if (globalMute || self.intercomPreview) {
         self.hlsPlayer.volume = 0;
     } else {
         NSString *volKey = [NSString stringWithFormat:@"HACameraVolume_%@", self.currentEntityId];
@@ -1304,7 +1322,7 @@ static HACameraStreamMode currentStreamMode(void) {
     }
 
     // Show volume button only for active HLS streams
-    BOOL showVolume = (self.hlsPlayer != nil && self.receivingFrames);
+    BOOL showVolume = !self.intercomPreview && (self.hlsPlayer != nil && self.receivingFrames);
     self.cameraVolumeButton.hidden = !showVolume;
     if (showVolume) {
         [self updateGridVolumeIcon];
@@ -1414,7 +1432,7 @@ static HACameraStreamMode currentStreamMode(void) {
 #pragma mark - Stream Reconnection
 
 - (void)attemptStreamReconnect {
-    if (!self.currentEntityId || !self.window) return;
+    if (!self.previewLoadingAllowed || !self.currentEntityId || !self.window) return;
 
     self.reconnectAttempts++;
     // Exponential backoff: 0s, 2s, 5s, then give up and fall back
@@ -1544,7 +1562,8 @@ static HACameraStreamMode currentStreamMode(void) {
 }
 
 - (void)beginLoading {
-    if (!self.currentEntityId) return;
+    if (!self.currentEntityId || !self.entity.isAvailable) return;
+    self.previewLoadingAllowed = YES;
 
     HALogD(@"cam", @"beginLoading %@ hlsPlayer=%d hlsReq=%d mjpeg=%d hlsFail=%d streamFail=%d",
               self.currentEntityId, self.hlsPlayer != nil, self.hlsRequestInFlight,
@@ -1592,6 +1611,8 @@ static HACameraStreamMode currentStreamMode(void) {
 }
 
 - (void)cancelLoading {
+    if (self.fullscreenImageView) return; // fullscreen uses the same stream
+    self.previewLoadingAllowed = NO;
     [self stopRefresh];
 }
 
@@ -1618,7 +1639,7 @@ static HACameraStreamMode currentStreamMode(void) {
 }
 
 - (void)wsDidConnect:(NSNotification *)note {
-    if (!self.currentEntityId || !self.window) return;
+    if (!self.previewLoadingAllowed || !self.currentEntityId || !self.window) return;
 
     // WS reconnect clears ALL failure flags so recovery layers can work.
     // Don't restart streams yet — wait for homeassistant_started (camera
@@ -1635,7 +1656,7 @@ static HACameraStreamMode currentStreamMode(void) {
 }
 
 - (void)haDidStart:(NSNotification *)note {
-    if (!self.currentEntityId || !self.window) return;
+    if (!self.previewLoadingAllowed || !self.currentEntityId || !self.window) return;
     HALogI(@"cam", @"HA started — full stream reset for %@", self.currentEntityId);
     [self resetAndReloadStream];
 }
@@ -1643,7 +1664,7 @@ static HACameraStreamMode currentStreamMode(void) {
 - (void)cameraEntityDidUpdate:(NSNotification *)note {
     HAEntity *entity = note.userInfo[@"entity"];
     if (!entity || ![entity.entityId isEqualToString:self.currentEntityId]) return;
-    if (!self.window) return;
+    if (!self.previewLoadingAllowed || !self.window) return;
 
     // If we're not actively receiving video and the server is telling us about
     // this camera (state_changed), it's a signal the camera proxy may be ready.

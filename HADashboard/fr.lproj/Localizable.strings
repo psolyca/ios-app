@@ -1039,3 +1039,19 @@
 "panel.sound.import" = "Importer un MP3, WAV ou M4A";
 "panel.sound.limit" = "Fichier local : 10 Mo et 60 secondes maximum.";
 "panel.sound.import_error" = "Impossible d’importer le son";
+
+
+/* Intercom */
+"intercom.incoming" = "Appel entrant";
+"intercom.camera_unavailable" = "Caméra indisponible";
+"intercom.open" = "Ouvrir la porte";
+"intercom.answer" = "Démarrer la conversation";
+"intercom.end" = "Terminer l’appel";
+"intercom.confirm_open" = "Confirmer l’ouverture";
+"intercom.close" = "Fermer la fenêtre";
+"intercom.sending" = "Envoi de la commande…";
+"intercom.offline" = "Les actions nécessitent une connexion locale à Home Assistant";
+"intercom.talking" = "Conversation en cours";
+"intercom.audio_unavailable" = "Audio bidirectionnel non configuré";
+"intercom.action_failed" = "Action non confirmée";
+"intercom.action_sent" = "Demande d’ouverture envoyée";
