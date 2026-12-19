@@ -401,3 +401,17 @@
 "intercom.audio_unavailable" = "Двусторонний звук не настроен";
 "intercom.action_failed" = "Не удалось подтвердить команду";
 "intercom.action_sent" = "Запрос на открытие отправлен";
+
+"cell.graph.min" = "Мин";
+"cell.graph.avg" = "Сред";
+"cell.graph.max" = "Макс";
+"cell.unit.watt" = "Вт";
+"cell.weather.humidity" = "Влажность";
+"cell.weather.wind" = "Ветер";
+"cell.weather.pressure" = "Давление";
+"cell.weather.visibility" = "Видимость";
+"cell.weather.uv" = "УФ-индекс";
+"cell.weather.precipitation" = "Осадки";
+"cell.weather.dew" = "Точка росы";
+"cell.weather.cloud" = "Облачность";
+"cell.weather.forecast_unavailable" = "Нет прогноза";

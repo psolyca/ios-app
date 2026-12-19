@@ -7,6 +7,7 @@
 #import "HAIconMapper.h"
 #import "HAConnectionManager.h"
 #import "HAWeatherHelper.h"
+#import "HAEntityDisplayHelper.h"
 
 /// Height for the top section: name + condition symbol + temp + details
 static const CGFloat kTopContentHeight = 90.0;
@@ -14,6 +15,40 @@ static const CGFloat kTopContentHeight = 90.0;
 static const CGFloat kForecastGap = 6.0;
 /// Per-row height for forecast (24pt row + 2pt gap)
 static const CGFloat kForecastRowHeight = 26.0;
+static const CGFloat kForecastStripHeight = 80.0;
+
+static BOOL HAWeatherHorizontal(NSDictionary *props) {
+    return [props[@"forecast_layout"] isEqual:@"horizontal"];
+}
+
+static CGFloat HAWeatherFont(id value, CGFloat fallback, CGFloat low, CGFloat high) {
+    return [value isKindOfClass:[NSNumber class]] ? MAX(low, MIN(high, [value doubleValue])) : fallback;
+}
+
+static NSString *HAWeatherTemperature(NSNumber *value, NSString *unit, BOOL whole) {
+    if (![value isKindOfClass:[NSNumber class]]) return @"—";
+    double n = value.doubleValue;
+    if (!isfinite(n)) return @"—";
+    double multiplier = whole ? 1.0 : 10.0;
+    n = round(n * multiplier) / multiplier;
+    if (n == 0) n = 0; // normalize negative zero
+    return [NSString stringWithFormat:@"%@%@", [HAEntityDisplayHelper formattedNumberString:n decimals:whole ? 0 : 1], unit ?: @"°"];
+}
+
+static NSString *HAWeatherUnit(id raw) {
+    if (![raw isKindOfClass:[NSString class]] || ![raw length]) return @"";
+    if ([[HAStrings activeLanguageCode] hasPrefix:@"ru"]) {
+        NSDictionary *units = @{@"km/h": @"км/ч", @"m/s": @"м/с", @"mph": @"миль/ч", @"hPa": @"гПа", @"mmHg": @"мм рт. ст.", @"kPa": @"кПа", @"Pa": @"Па", @"km": @"км", @"m": @"м", @"mm": @"мм", @"in": @"дюйм"};
+        raw = units[raw] ?: raw;
+    }
+    return [@" " stringByAppendingString:raw];
+}
+
+static NSString *HAWeatherBearing(NSString *bearing) {
+    if (!bearing || ![[HAStrings activeLanguageCode] hasPrefix:@"ru"]) return bearing;
+    NSDictionary *directions = @{@"N": @"С", @"NE": @"СВ", @"E": @"В", @"SE": @"ЮВ", @"S": @"Ю", @"SW": @"ЮЗ", @"W": @"З", @"NW": @"СЗ"};
+    return directions[bearing] ?: bearing;
+}
 /// Bottom padding below forecast
 static const CGFloat kBottomPadding = 10.0;
 /// Number of forecast rows when forecast_slots isn't configured
@@ -60,6 +95,16 @@ static void HAWeatherSectionsFromCustomProperties(NSDictionary *customProperties
 @property (nonatomic, copy) NSString *forecastType;
 @property (nonatomic, copy) NSString *secondaryInfoAttribute;
 @property (nonatomic, assign) BOOL roundTemperature;
+@property (nonatomic, assign) BOOL horizontalForecast;
+@property (nonatomic, assign) CGFloat forecastIconSize;
+@property (nonatomic, assign) CGFloat forecastFontSize;
+@property (nonatomic, copy) NSArray *detailAttributes;
+@property (nonatomic, copy) NSString *forecastEntityId;
+@property (nonatomic, strong) NSTimeZone *forecastTimeZone;
+@property (nonatomic, copy) NSString *forecastRequestKey;
+@property (nonatomic, strong) NSDate *forecastRequestDate;
+@property (nonatomic, copy) NSArray *cachedForecast;
+@property (nonatomic, assign) BOOL forecastInFlight;
 @end
 
 @implementation HAWeatherEntityCell
@@ -80,7 +125,7 @@ static void HAWeatherSectionsFromCustomProperties(NSDictionary *customProperties
     height += showCurrent ? kTopContentHeight : kBottomPadding;
     if (showForecast) {
         if (showCurrent) height += kForecastGap;
-        height += kForecastRowHeight * forecastRows;
+        height += HAWeatherHorizontal(props) ? kForecastStripHeight : kForecastRowHeight * forecastRows;
     }
     return height;
 }
@@ -111,7 +156,8 @@ static void HAWeatherSectionsFromCustomProperties(NSDictionary *customProperties
     self.detailsLabel = [[UILabel alloc] init];
     self.detailsLabel.font = [UIFont systemFontOfSize:11];
     self.detailsLabel.textColor = [HATheme secondaryTextColor];
-    self.detailsLabel.numberOfLines = 1;
+    self.detailsLabel.numberOfLines = 2;
+    self.detailsLabel.lineBreakMode = NSLineBreakByWordWrapping;
     self.detailsLabel.translatesAutoresizingMaskIntoConstraints = NO;
     [self.contentView addSubview:self.detailsLabel];
 
@@ -183,6 +229,14 @@ static void HAWeatherSectionsFromCustomProperties(NSDictionary *customProperties
 
     self.forecastSectionEnabled = showForecast;
     self.forecastSlots = HAWeatherForecastRowsFromCustomProperties(props);
+    self.horizontalForecast = HAWeatherHorizontal(props);
+    if (self.horizontalForecast) self.forecastSlots = MIN(6, self.forecastSlots);
+    self.forecastIconSize = HAWeatherFont(props[@"forecast_icon_size"], 26, 12, 34);
+    self.forecastFontSize = HAWeatherFont(props[@"forecast_font_size"], 14, 9, 20);
+    self.tempLabel.font = [UIFont monospacedDigitSystemFontOfSize:HAWeatherFont(props[@"temperature_font_size"], 32, 18, 46) weight:UIFontWeightMedium];
+    self.forecastEntityId = [props[@"forecast_entity"] isKindOfClass:[NSString class]] ? props[@"forecast_entity"] : nil;
+    self.forecastTimeZone = [props[@"time_zone"] isKindOfClass:[NSString class]] ? [NSTimeZone timeZoneWithName:props[@"time_zone"]] : nil;
+    self.detailAttributes = [props[@"detail_attributes"] isKindOfClass:[NSArray class]] ? props[@"detail_attributes"] : @[@"humidity", @"wind_speed", @"pressure"];
     self.forecastType = [props[@"forecast_type"] isKindOfClass:[NSString class]] ? props[@"forecast_type"] : nil;
     self.secondaryInfoAttribute = [props[@"secondary_info_attribute"] isKindOfClass:[NSString class]] ? props[@"secondary_info_attribute"] : nil;
     NSNumber *roundTemperatureNum = props[@"round_temperature"];
@@ -203,17 +257,16 @@ static void HAWeatherSectionsFromCustomProperties(NSDictionary *customProperties
     } else {
         // Provisional height until the forecast fetch completes and
         // -renderForecast: tightens it to the actual row count.
-        self.forecastHeightConstraint.constant = kForecastRowHeight * self.forecastSlots;
+        self.forecastHeightConstraint.constant = self.horizontalForecast ? kForecastStripHeight : kForecastRowHeight * self.forecastSlots;
     }
 
     NSString *condition = [entity weatherCondition];
     self.conditionSymbol.text = [HAEntity symbolForWeatherCondition:condition];
 
-    NSString *tempFormat = self.roundTemperature ? @"%.0f%@" : @"%.1f%@";
     NSNumber *temp = [entity weatherTemperature];
     NSString *unit = [entity weatherTemperatureUnit];
     if (temp) {
-        self.tempLabel.text = [NSString stringWithFormat:tempFormat, temp.doubleValue, unit];
+        self.tempLabel.text = HAWeatherTemperature(temp, unit, self.roundTemperature);
     } else {
         self.tempLabel.text = HALocalizedString(@"cell.weather.no_value", @"Temperature label fallback in the weather cell, shown when no temperature is available.");
     }
@@ -258,50 +311,49 @@ static void HAWeatherSectionsFromCustomProperties(NSDictionary *customProperties
 // cell already displayed, is still supported below.
 
 - (NSString *)detailStringForAttribute:(NSString *)attribute entity:(HAEntity *)entity {
-    NSString *tempFormat = self.roundTemperature ? @"%.0f°" : @"%.1f°";
 
     if ([attribute isEqualToString:@"humidity"]) {
         NSNumber *humidity = [entity weatherHumidity];
-        return humidity ? [NSString stringWithFormat:@"Humidity: %.0f%%", humidity.doubleValue] : nil;
+        return humidity ? [NSString stringWithFormat:@"%@: %.0f%%", HALocalizedString(@"cell.weather.humidity", @"Humidity label"), humidity.doubleValue] : nil;
     }
     if ([attribute isEqualToString:@"wind_speed"]) {
         NSNumber *wind = [entity weatherWindSpeed];
         if (!wind) return nil;
-        NSString *bearing = [entity weatherWindBearing];
-        return bearing ? [NSString stringWithFormat:@"Wind: %.0f %@", wind.doubleValue, bearing]
-                        : [NSString stringWithFormat:@"Wind: %.0f", wind.doubleValue];
+        NSString *bearing = HAWeatherBearing([entity weatherWindBearing]);
+        NSString *value = [NSString stringWithFormat:@"%@: %.0f%@", HALocalizedString(@"cell.weather.wind", @"Wind label"), wind.doubleValue, HAWeatherUnit(entity.attributes[@"wind_speed_unit"])];
+        return bearing.length ? [NSString stringWithFormat:@"%@ %@", value, bearing] : value;
     }
     if ([attribute isEqualToString:@"pressure"]) {
         NSNumber *pressure = [entity weatherPressure];
-        return pressure ? [NSString stringWithFormat:@"Pressure: %.0f", pressure.doubleValue] : nil;
+        return pressure ? [NSString stringWithFormat:@"%@: %.0f%@", HALocalizedString(@"cell.weather.pressure", @"Pressure label"), pressure.doubleValue, HAWeatherUnit(entity.attributes[@"pressure_unit"])] : nil;
     }
     if ([attribute isEqualToString:@"visibility"]) {
         NSNumber *visibility = HAAttrNumber(entity.attributes, @"visibility");
-        return visibility ? [NSString stringWithFormat:@"Vis: %.0f", visibility.doubleValue] : nil;
+        return visibility ? [NSString stringWithFormat:@"%@: %.0f%@", HALocalizedString(@"cell.weather.visibility", @"Visibility label"), visibility.doubleValue, HAWeatherUnit(entity.attributes[@"visibility_unit"])] : nil;
     }
     if ([attribute isEqualToString:@"uv_index"]) {
         NSNumber *uvIndex = HAAttrNumber(entity.attributes, @"uv_index");
-        return uvIndex ? [NSString stringWithFormat:@"UV: %.0f", uvIndex.doubleValue] : nil;
+        return uvIndex ? [NSString stringWithFormat:@"%@: %.0f", HALocalizedString(@"cell.weather.uv", @"UV index label"), uvIndex.doubleValue] : nil;
     }
     if ([attribute isEqualToString:@"precipitation"]) {
         NSNumber *precipitation = HAAttrNumber(entity.attributes, @"precipitation");
-        return precipitation ? [NSString stringWithFormat:@"Precip: %.1f", precipitation.doubleValue] : nil;
+        return precipitation ? [NSString stringWithFormat:@"%@: %.1f%@", HALocalizedString(@"cell.weather.precipitation", @"Precipitation label"), precipitation.doubleValue, HAWeatherUnit(entity.attributes[@"precipitation_unit"])] : nil;
     }
     if ([attribute isEqualToString:@"dew_point"]) {
         NSNumber *dewPoint = HAAttrNumber(entity.attributes, @"dew_point");
-        return dewPoint ? [NSString stringWithFormat:@"Dew: %@", [NSString stringWithFormat:tempFormat, dewPoint.doubleValue]] : nil;
+        return dewPoint ? [NSString stringWithFormat:@"%@: %@", HALocalizedString(@"cell.weather.dew", @"Dew point label"), HAWeatherTemperature(dewPoint, entity.weatherTemperatureUnit, self.roundTemperature)] : nil;
     }
     if ([attribute isEqualToString:@"cloud_coverage"]) {
         NSNumber *cloudCoverage = HAAttrNumber(entity.attributes, @"cloud_coverage");
-        return cloudCoverage ? [NSString stringWithFormat:@"Cloud: %.0f%%", cloudCoverage.doubleValue] : nil;
+        return cloudCoverage ? [NSString stringWithFormat:@"%@: %.0f%%", HALocalizedString(@"cell.weather.cloud", @"Cloud coverage label"), cloudCoverage.doubleValue] : nil;
     }
     return nil;
 }
 
 - (NSArray<NSString *> *)defaultDetailStringsForEntity:(HAEntity *)entity {
     NSMutableArray *details = [NSMutableArray array];
-    for (NSString *attribute in @[@"humidity", @"wind_speed", @"pressure", @"visibility",
-                                   @"uv_index", @"precipitation", @"dew_point", @"cloud_coverage"]) {
+    for (id attribute in self.detailAttributes) {
+        if (![attribute isKindOfClass:[NSString class]]) continue;
         NSString *value = [self detailStringForAttribute:attribute entity:entity];
         if (value) [details addObject:value];
     }
@@ -311,126 +363,99 @@ static void HAWeatherSectionsFromCustomProperties(NSDictionary *customProperties
 #pragma mark - Forecast Fetch
 
 - (void)fetchForecastForEntity:(HAEntity *)entity {
+    HAEntity *source = self.forecastEntityId.length ? [[HAConnectionManager sharedManager] entityForId:self.forecastEntityId] : entity;
+    if (!source) {
+        [self renderForecast:@[] entity:entity];
+        return;
+    }
+    NSString *key = [NSString stringWithFormat:@"%@|%@|%@", entity.entityId, source.entityId, self.forecastType ?: @"daily"];
+    if (![self.forecastRequestKey isEqualToString:key]) {
+        self.forecastRequestKey = key;
+        self.forecastRequestDate = nil;
+        self.cachedForecast = nil;
+        self.forecastInFlight = NO;
+        for (UIView *view in self.forecastContainer.subviews) [view removeFromSuperview];
+    }
+    if (self.cachedForecast) [self renderForecast:self.cachedForecast entity:source];
+    NSTimeInterval refresh = self.cachedForecast.count ? 300 : 60;
+    if (self.forecastInFlight || (self.forecastRequestDate && -[self.forecastRequestDate timeIntervalSinceNow] < refresh)) return;
+    self.forecastRequestDate = [NSDate date];
+    self.forecastInFlight = YES;
     __weak typeof(self) weakSelf = self;
-    NSString *currentEntityId = entity.entityId;
-
-    [HAWeatherHelper fetchForecastForEntity:entity forecastType:self.forecastType completion:^(NSArray *forecast, NSError *error) {
+    [HAWeatherHelper fetchForecastForEntity:source forecastType:self.forecastType completion:^(NSArray *forecast, NSError *error) {
         __strong typeof(weakSelf) strongSelf = weakSelf;
-        if (!strongSelf) return;
-
-        // Verify cell still shows the same entity (not reused) and that the
-        // forecast section wasn't turned off while the fetch was in flight.
-        if (![strongSelf.entity.entityId isEqualToString:currentEntityId]) return;
+        if (!strongSelf || ![strongSelf.forecastRequestKey isEqualToString:key]) return;
+        strongSelf.forecastInFlight = NO;
         if (!strongSelf.forecastSectionEnabled) return;
-
-        if (forecast.count > 0) {
-            HAEntity *currentEntity = [[HAConnectionManager sharedManager] entityForId:currentEntityId];
-            [strongSelf renderForecast:forecast entity:currentEntity ?: entity];
-        }
+        if (forecast.count || !strongSelf.cachedForecast.count) strongSelf.cachedForecast = forecast ?: @[];
+        [strongSelf renderForecast:strongSelf.cachedForecast entity:source];
     }];
 }
 
 #pragma mark - Forecast Rendering
 
+- (UILabel *)forecastLabel:(NSString *)text font:(UIFont *)font color:(UIColor *)color {
+    UILabel *label = [[UILabel alloc] init];
+    label.text = text;
+    label.font = font;
+    label.textColor = color;
+    label.textAlignment = NSTextAlignmentCenter;
+    label.adjustsFontSizeToFitWidth = YES;
+    label.minimumScaleFactor = 0.6;
+    return label;
+}
+
 - (void)renderForecast:(NSArray *)forecast entity:(HAEntity *)entity {
-    // Clear existing forecast content
-    for (UIView *v in self.forecastContainer.subviews) [v removeFromSuperview];
+    for (UIView *view in self.forecastContainer.subviews) [view removeFromSuperview];
+    NSInteger count = MIN(self.forecastSlots > 0 ? self.forecastSlots : kDefaultForecastRows, (NSInteger)forecast.count);
+    self.forecastHeightConstraint.constant = self.horizontalForecast ? kForecastStripHeight : kForecastRowHeight * MAX(1, count);
+    UIStackView *stack = [[UIStackView alloc] init];
+    stack.axis = self.horizontalForecast ? UILayoutConstraintAxisHorizontal : UILayoutConstraintAxisVertical;
+    stack.distribution = UIStackViewDistributionFillEqually;
+    stack.spacing = 3;
+    stack.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.forecastContainer addSubview:stack];
+    [NSLayoutConstraint activateConstraints:@[
+        [stack.leadingAnchor constraintEqualToAnchor:self.forecastContainer.leadingAnchor],
+        [stack.trailingAnchor constraintEqualToAnchor:self.forecastContainer.trailingAnchor],
+        [stack.topAnchor constraintEqualToAnchor:self.forecastContainer.topAnchor],
+        [stack.bottomAnchor constraintEqualToAnchor:self.forecastContainer.bottomAnchor]
+    ]];
+    if (count == 0) {
+        [stack addArrangedSubview:[self forecastLabel:HALocalizedString(@"cell.weather.forecast_unavailable", @"Forecast unavailable") font:[UIFont systemFontOfSize:12] color:[HATheme secondaryTextColor]]];
+        return;
+    }
 
-    NSInteger forecastRows = self.forecastSlots > 0 ? self.forecastSlots : kDefaultForecastRows;
-    NSInteger actualRows = MIN(forecastRows, (NSInteger)forecast.count);
-    if (actualRows < 1) actualRows = 1;
-    self.forecastHeightConstraint.constant = kForecastRowHeight * actualRows;
+    BOOL hourly = [self.forecastType isEqualToString:@"hourly"];
+    BOOL twiceDaily = [self.forecastType isEqualToString:@"twice_daily"];
+    NSDateFormatter *formatter = [[NSDateFormatter alloc] init];
+    formatter.locale = [[NSLocale alloc] initWithLocaleIdentifier:[HAStrings activeLanguageCode]];
+    formatter.timeZone = self.forecastTimeZone ?: (hourly ? [NSTimeZone localTimeZone] : [NSTimeZone timeZoneForSecondsFromGMT:0]);
+    formatter.dateFormat = hourly ? @"HH:mm" : (twiceDaily ? @"EEE HH:mm" : @"EEE");
+    NSString *unit = entity.weatherTemperatureUnit ?: @"°";
+    CGFloat fontSize = self.horizontalForecast ? self.forecastFontSize : 11;
+    UIFont *font = [UIFont systemFontOfSize:fontSize];
+    UIFont *tempFont = [UIFont monospacedDigitSystemFontOfSize:fontSize weight:UIFontWeightMedium];
+    CGFloat iconSize = self.horizontalForecast ? self.forecastIconSize : 16;
 
-    NSDateFormatter *dayFormatter = [[NSDateFormatter alloc] init];
-    // Pin to UTC: forecast datetimes are ISO 8601 with an explicit UTC
-    // offset (see -[HAWeatherHelper fetchForecastForEntity:...] and the
-    // matching test fixture), so formatting in the device's local time zone
-    // could shift a near-midnight forecast entry onto the wrong weekday
-    // depending on where the device/simulator is. Locale is left as the
-    // device default so the weekday abbreviation still localizes normally;
-    // only the time zone (which affects correctness, not language) is fixed.
-    dayFormatter.timeZone = [NSTimeZone timeZoneForSecondsFromGMT:0];
-    [dayFormatter setDateFormat:@"EEE"];
-
-    NSString *unit = [entity weatherTemperatureUnit] ?: @"°";
-    NSString *tempFormat = self.roundTemperature ? @"%.0f%@" : @"%.1f%@";
-    UIFont *textFont = [UIFont systemFontOfSize:11];
-    UIFont *iconFont = [HAIconMapper mdiFontOfSize:14];
-    UIColor *textColor = [HATheme secondaryTextColor];
-    CGFloat rowHeight = 24.0;
-    CGFloat rowY = 0;
-
-    NSInteger count = MIN(forecastRows, (NSInteger)forecast.count);
     for (NSInteger i = 0; i < count; i++) {
         NSDictionary *day = forecast[i];
         if (![day isKindOfClass:[NSDictionary class]]) continue;
-
-        // Parse day name from datetime
-        NSString *dayName = @"";
-        NSString *dateStr = day[@"datetime"];
-        if ([dateStr isKindOfClass:[NSString class]]) {
-            NSDate *date = [HADateUtils dateFromISO8601String:dateStr];
-            if (date) dayName = [dayFormatter stringFromDate:date];
-        }
-
-        NSNumber *tempLow = day[@"templow"];
-        NSNumber *tempHigh = day[@"temperature"];
-        NSString *dayCondition = day[@"condition"];
-        NSString *mdiName = [HAWeatherHelper mdiIconNameForCondition:dayCondition];
-        NSString *dayGlyph = [HAIconMapper glyphForIconName:mdiName];
-
-        // Layout: [Day 30pt] [Icon 20pt] [gap 4pt] [High temp 36pt] [/] [Low temp 36pt]
-        CGFloat x = 0;
-        CGFloat fullWidth = self.forecastContainer.bounds.size.width;
-        if (fullWidth <= 0) fullWidth = 280; // fallback before layout pass
-
-        // Day name label
-        UILabel *dayLabel = [[UILabel alloc] initWithFrame:CGRectMake(x, rowY, 30, rowHeight)];
-        dayLabel.text = dayName;
-        dayLabel.font = textFont;
-        dayLabel.textColor = textColor;
-        dayLabel.textAlignment = NSTextAlignmentLeft;
-        [self.forecastContainer addSubview:dayLabel];
-        x += 30;
-
-        // Weather icon
-        UILabel *iconLabel = [[UILabel alloc] initWithFrame:CGRectMake(x, rowY, 20, rowHeight)];
-        iconLabel.text = dayGlyph ?: @"?";
-        iconLabel.font = dayGlyph ? iconFont : textFont;
-        iconLabel.textColor = textColor;
-        iconLabel.textAlignment = NSTextAlignmentCenter;
-        [self.forecastContainer addSubview:iconLabel];
-        x += 24;
-
-        // High temp
-        NSString *highStr = tempHigh ? [NSString stringWithFormat:tempFormat, tempHigh.doubleValue, unit] : @"";
-        UILabel *highLabel = [[UILabel alloc] initWithFrame:CGRectMake(x, rowY, 36, rowHeight)];
-        highLabel.text = highStr;
-        highLabel.font = textFont;
-        highLabel.textColor = [HATheme primaryTextColor];
-        highLabel.textAlignment = NSTextAlignmentRight;
-        [self.forecastContainer addSubview:highLabel];
-        x += 38;
-
-        // Separator
-        UILabel *sepLabel = [[UILabel alloc] initWithFrame:CGRectMake(x, rowY, 10, rowHeight)];
-        sepLabel.text = @"/";
-        sepLabel.font = textFont;
-        sepLabel.textColor = textColor;
-        sepLabel.textAlignment = NSTextAlignmentCenter;
-        [self.forecastContainer addSubview:sepLabel];
-        x += 10;
-
-        // Low temp
-        NSString *lowStr = tempLow ? [NSString stringWithFormat:tempFormat, tempLow.doubleValue, unit] : @"";
-        UILabel *lowLabel = [[UILabel alloc] initWithFrame:CGRectMake(x, rowY, 36, rowHeight)];
-        lowLabel.text = lowStr;
-        lowLabel.font = textFont;
-        lowLabel.textColor = textColor;
-        lowLabel.textAlignment = NSTextAlignmentLeft;
-        [self.forecastContainer addSubview:lowLabel];
-
-        rowY += rowHeight + 2;
+        NSDate *date = [day[@"datetime"] isKindOfClass:[NSString class]] ? [HADateUtils dateFromISO8601String:day[@"datetime"]] : nil;
+        NSString *title = date ? [formatter stringFromDate:date] : @"—";
+        NSString *condition = [day[@"condition"] isKindOfClass:[NSString class]] ? day[@"condition"] : nil;
+        NSString *glyph = [HAIconMapper glyphForIconName:[HAWeatherHelper mdiIconNameForCondition:condition]];
+        NSString *high = HAWeatherTemperature(day[@"temperature"], unit, self.roundTemperature);
+        NSString *low = !hourly && [day[@"templow"] isKindOfClass:[NSNumber class]] ? HAWeatherTemperature(day[@"templow"], unit, self.roundTemperature) : nil;
+        NSString *temperatures = low ? [NSString stringWithFormat:@"%@ / %@", high, low] : high;
+        UIStackView *slot = [[UIStackView alloc] init];
+        slot.axis = self.horizontalForecast ? UILayoutConstraintAxisVertical : UILayoutConstraintAxisHorizontal;
+        slot.distribution = UIStackViewDistributionFillEqually;
+        slot.spacing = 2;
+        [slot addArrangedSubview:[self forecastLabel:title font:font color:[HATheme secondaryTextColor]]];
+        [slot addArrangedSubview:[self forecastLabel:glyph ?: @"—" font:glyph ? [HAIconMapper mdiFontOfSize:iconSize] : font color:[HATheme primaryTextColor]]];
+        [slot addArrangedSubview:[self forecastLabel:temperatures font:tempFont color:[HATheme primaryTextColor]]];
+        [stack addArrangedSubview:slot];
     }
 }
 
@@ -450,6 +475,10 @@ static void HAWeatherSectionsFromCustomProperties(NSDictionary *customProperties
     self.forecastSectionEnabled = NO;
     self.forecastType = nil;
     self.secondaryInfoAttribute = nil;
+    self.forecastRequestKey = nil;
+    self.forecastRequestDate = nil;
+    self.cachedForecast = nil;
+    self.forecastInFlight = NO;
     for (UIView *v in self.forecastContainer.subviews) [v removeFromSuperview];
 }
 

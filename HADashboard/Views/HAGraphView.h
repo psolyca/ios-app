@@ -54,6 +54,8 @@
 @property (nonatomic, assign) CGFloat plotRightInset;
 /// Card-specific time zone for axis and inspection labels, nil uses system time.
 @property (nonatomic, strong) NSTimeZone *displayTimeZone;
+/// Configured short history cards use hours even when the recorder includes a boundary sample.
+@property (nonatomic, copy) NSString *axisTimeFormat;
 
 /// Delegate for inspection events.
 @property (nonatomic, weak) id<HAGraphViewDelegate> delegate;

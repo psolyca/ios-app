@@ -1160,15 +1160,16 @@ static NSDateFormatter *sCachedTimeFmt(void) {
     if (timeRange > 604800) {
         // > 7 days
         timeFmt.dateFormat = @"d/M HH:mm";
-    } else if (timeRange > 86400) {
-        // > 24 hours
-        timeFmt.dateFormat = @"MMM d";
+    } else if (timeRange > 90000) {
+        // Allow a recorder boundary sample beyond a single day.
+        timeFmt.dateFormat = @"MMM d HH:mm";
     } else {
         // <= 24 hours
         timeFmt.dateFormat = @"HH:mm";
     }
 
-    NSUInteger timeCount = (timeRange > 86400) ? 4 : 5;
+    if (self.axisTimeFormat.length > 0) timeFmt.dateFormat = self.axisTimeFormat;
+    NSUInteger timeCount = (timeRange > 86400 && ![self.axisTimeFormat isEqualToString:@"HH:mm"]) ? 4 : 5;
     // Use fewer labels if drawing area is narrow
     if (timeAreaW < 150) timeCount = 3;
 

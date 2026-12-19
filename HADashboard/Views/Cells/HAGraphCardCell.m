@@ -7,6 +7,7 @@
 #import "HAEntityDisplayHelper.h"
 #import "HAIconMapper.h"
 #import "HADateUtils.h"
+#import "HAStrings.h"
 #import <objc/runtime.h>
 
 /// Default color palette for multi-entity graphs (matches HA web ordering)
@@ -31,6 +32,11 @@ static NSArray<UIColor *> *sColorPalette;
 @property (nonatomic, assign) NSInteger hoursToShow; // 0 = default (24)
 @property (nonatomic, strong) NSLayoutConstraint *graphBottomToStats;
 @property (nonatomic, strong) NSLayoutConstraint *graphBottomToContent;
+@property (nonatomic, strong) NSLayoutConstraint *valueLeading;
+@property (nonatomic, strong) NSLayoutConstraint *valueTopWithTitle;
+@property (nonatomic, strong) NSLayoutConstraint *valueTopWithoutTitle;
+@property (nonatomic, strong) NSLayoutConstraint *valueRight;
+@property (nonatomic, strong) NSLayoutConstraint *valueLeadingMin;
 // Multi-entity graph support
 @property (nonatomic, copy) NSArray<NSDictionary *> *graphEntities; // Array of @{@"entityId", @"color", @"label"}
 // State timeline support: YES when all entities are state-based (binary_sensor, switch, etc.)
@@ -96,6 +102,8 @@ static NSArray<UIColor *> *sColorPalette;
     self.valueLabel.font = [UIFont monospacedDigitSystemFontOfSize:24 weight:UIFontWeightBold];
     self.valueLabel.textColor = [HATheme primaryTextColor];
     self.valueLabel.translatesAutoresizingMaskIntoConstraints = NO;
+    self.valueLabel.adjustsFontSizeToFitWidth = YES;
+    self.valueLabel.minimumScaleFactor = 0.55;
     [self.contentView addSubview:self.valueLabel];
 
     // Unit label (after value)
@@ -154,14 +162,20 @@ static NSArray<UIColor *> *sColorPalette;
     self.graphBottomToContent.active = YES;
     self.graphBottomToStats.active = NO;
 
+    self.valueLeading = [self.valueLabel.leadingAnchor constraintEqualToAnchor:self.contentView.leadingAnchor constant:pad];
+    self.valueLeadingMin = [self.valueLabel.leadingAnchor constraintGreaterThanOrEqualToAnchor:self.contentView.leadingAnchor constant:pad];
+    self.valueTopWithTitle = [self.valueLabel.topAnchor constraintEqualToAnchor:self.nameLabel.bottomAnchor constant:2];
+    self.valueTopWithoutTitle = [self.valueLabel.topAnchor constraintEqualToAnchor:self.contentView.topAnchor constant:8];
+    self.valueRight = [self.unitLabel.trailingAnchor constraintEqualToAnchor:self.contentView.trailingAnchor constant:-pad];
     [NSLayoutConstraint activateConstraints:@[
         [self.nameLabel.topAnchor constraintEqualToAnchor:self.contentView.topAnchor constant:pad],
         [self.nameLabel.trailingAnchor constraintEqualToAnchor:self.secondaryLabel.leadingAnchor constant:-8],
 
         iconLeading, iconCenterY, iconWidth,
 
-        [self.valueLabel.topAnchor constraintEqualToAnchor:self.nameLabel.bottomAnchor constant:2],
-        [self.valueLabel.leadingAnchor constraintEqualToAnchor:self.contentView.leadingAnchor constant:pad],
+        self.valueTopWithTitle,
+        self.valueLeading,
+        [self.unitLabel.trailingAnchor constraintLessThanOrEqualToAnchor:self.contentView.trailingAnchor constant:-pad],
 
         [self.unitLabel.leadingAnchor constraintEqualToAnchor:self.valueLabel.trailingAnchor constant:4],
         [self.unitLabel.lastBaselineAnchor constraintEqualToAnchor:self.valueLabel.lastBaselineAnchor],
@@ -211,6 +225,8 @@ static NSArray<UIColor *> *sColorPalette;
     self.graphView.displayDecimals = nil;
     self.graphView.displayUnit = nil;
     self.graphView.displayTimeZone = nil;
+    self.graphView.axisTimeFormat = nil;
+    [self applyHeaderStyle:nil];
     self.singleHistoryPoints = nil;
     self.latestSinglePoint = nil;
     self.singleHistoryEntityId = nil;
@@ -239,6 +255,7 @@ static NSArray<UIColor *> *sColorPalette;
     self.currentEntityId = entity.entityId;
     self.graphView.displayDecimals = item.customProperties[@"decimals"];
     self.graphView.displayUnit = entity.unitOfMeasurement;
+    self.graphView.axisTimeFormat = @"HH:mm";
     id zone = item.customProperties[@"time_zone"];
     self.graphView.displayTimeZone = [zone isKindOfClass:[NSString class]] ? [NSTimeZone timeZoneWithName:zone] : nil;
     self.graphEntities = nil;
@@ -262,12 +279,13 @@ static NSArray<UIColor *> *sColorPalette;
         // Current value + unit
         NSString *unit = entity.unitOfMeasurement;
         self.valueLabel.text = [self displayValueForEntity:entity];
-        self.unitLabel.text = unit;
+        self.unitLabel.text = [unit isEqualToString:@"W"] ? HALocalizedString(@"cell.unit.watt", @"Watt symbol") : unit;
 
         // Set graph color based on entity type
         [self applyDefaultColorForUnit:unit];
     }
 
+    [self applyHeaderStyle:item.customProperties];
     [self updateSingleLivePoint:self.isTimelineMode ? nil : entity];
     // Defer history fetch until cell is visible (beginLoading)
     self.needsHistoryLoad = YES;
@@ -384,7 +402,7 @@ static NSArray<UIColor *> *sColorPalette;
     // Primary value — hide for timeline mode (state shown in bars)
     if (primary && !self.isTimelineMode) {
         self.valueLabel.text = [self displayValueForEntity:primary];
-        self.unitLabel.text = primary.unitOfMeasurement;
+        self.unitLabel.text = [primary.unitOfMeasurement isEqualToString:@"W"] ? HALocalizedString(@"cell.unit.watt", @"Watt symbol") : primary.unitOfMeasurement;
     } else if (self.isTimelineMode) {
         self.valueLabel.text = nil;
         self.unitLabel.text = nil;
@@ -416,9 +434,8 @@ static NSArray<UIColor *> *sColorPalette;
 
     // Hours to show (history-graph cards may specify 72h, 168h, etc.)
     NSNumber *hours = props[@"hours_to_show"];
-    if ([hours isKindOfClass:[NSNumber class]] && [hours integerValue] > 0) {
-        self.hoursToShow = [hours integerValue];
-    }
+    self.hoursToShow = [hours isKindOfClass:[NSNumber class]] && hours.integerValue > 0 ? hours.integerValue : 24;
+    self.graphView.axisTimeFormat = self.hoursToShow <= 24 ? @"HH:mm" : nil;
 
     // Show config: extrema, average
     NSDictionary *showConfig = props[@"show"];
@@ -444,6 +461,8 @@ static NSArray<UIColor *> *sColorPalette;
         }
         secondaryIds = fallback;
     }
+    self.secondaryLabel.hidden = YES;
+    self.secondaryLabel.text = nil;
     if (secondaryIds.count > 0) {
         NSMutableArray *lines = [NSMutableArray array];
         for (NSString *eid in secondaryIds) {
@@ -459,9 +478,33 @@ static NSArray<UIColor *> *sColorPalette;
         }
     }
 
+    [self applyHeaderStyle:props];
     [self updateSingleLivePoint:(!self.isTimelineMode && graphEntityIds.count == 1) ? primary : nil];
     // Defer history fetch until cell is visible (beginLoading)
     self.needsHistoryLoad = YES;
+}
+
+#pragma mark - Header appearance
+
+- (void)applyHeaderStyle:(NSDictionary *)props {
+    BOOL showTitle = ![props[@"show_title"] isKindOfClass:[NSNumber class]] || [props[@"show_title"] boolValue];
+    BOOL right = [props[@"value_alignment"] isEqual:@"right"] && self.secondaryLabel.hidden;
+    CGFloat valueSize = [props[@"value_font_size"] isKindOfClass:[NSNumber class]] ? MAX(16, MIN(56, [props[@"value_font_size"] doubleValue])) : 24;
+    CGFloat unitSize = [props[@"unit_font_size"] isKindOfClass:[NSNumber class]] ? MAX(8, MIN(28, [props[@"unit_font_size"] doubleValue])) : 14;
+    self.valueLabel.font = [UIFont monospacedDigitSystemFontOfSize:valueSize weight:UIFontWeightBold];
+    self.unitLabel.font = [UIFont systemFontOfSize:unitSize];
+    self.nameLabel.hidden = !showTitle;
+    if (!showTitle) self.iconLabel.hidden = YES;
+    self.valueLeading.active = NO;
+    self.valueLeadingMin.active = NO;
+    self.valueRight.active = NO;
+    self.valueTopWithTitle.active = NO;
+    self.valueTopWithoutTitle.active = NO;
+    self.valueLeading.active = !right;
+    self.valueLeadingMin.active = right;
+    self.valueRight.active = right;
+    self.valueTopWithTitle.active = showTitle;
+    self.valueTopWithoutTitle.active = !showTitle;
 }
 
 #pragma mark - Single-series live point
@@ -731,13 +774,13 @@ static NSArray<UIColor *> *sColorPalette;
     NSInteger decimals = [HAEntityDisplayHelper displayDecimalsForUnit:self.graphView.displayUnit configuredDecimals:self.graphView.displayDecimals defaultDecimals:1];
     NSMutableArray *parts = [NSMutableArray array];
     if (self.showExtrema) {
-        [parts addObject:[NSString stringWithFormat:@"Min: %@", [HAEntityDisplayHelper formattedNumberString:minVal decimals:decimals]]];
+        [parts addObject:[NSString stringWithFormat:@"%@: %@", HALocalizedString(@"cell.graph.min", @"Graph statistics Min"), [HAEntityDisplayHelper formattedNumberString:minVal decimals:decimals]]];
     }
     if (self.showAverage) {
-        [parts addObject:[NSString stringWithFormat:@"Avg: %@", [HAEntityDisplayHelper formattedNumberString:avg decimals:decimals]]];
+        [parts addObject:[NSString stringWithFormat:@"%@: %@", HALocalizedString(@"cell.graph.avg", @"Graph statistics Avg"), [HAEntityDisplayHelper formattedNumberString:avg decimals:decimals]]];
     }
     if (self.showExtrema) {
-        [parts addObject:[NSString stringWithFormat:@"Max: %@", [HAEntityDisplayHelper formattedNumberString:maxVal decimals:decimals]]];
+        [parts addObject:[NSString stringWithFormat:@"%@: %@", HALocalizedString(@"cell.graph.max", @"Graph statistics Max"), [HAEntityDisplayHelper formattedNumberString:maxVal decimals:decimals]]];
     }
 
     self.statsLabel.text = [parts componentsJoinedByString:@"  \u2022  "];

@@ -3,6 +3,7 @@
 #import "HADashboardConfig.h"
 #import "HATheme.h"
 #import "HAEntityDisplayHelper.h"
+#import "HAStrings.h"
 
 @interface HASensorEntityCell ()
 @property (nonatomic, strong) UILabel *valueLabel;
@@ -44,7 +45,8 @@
 
     NSInteger decimals = [HAEntityDisplayHelper displayDecimalsForUnit:entity.unitOfMeasurement configuredDecimals:configItem.customProperties[@"decimals"] defaultDecimals:2];
     self.valueLabel.text = [HAEntityDisplayHelper formattedStateForEntity:entity decimals:decimals];
-    self.unitLabel.text = [entity unitOfMeasurement] ?: @"";
+    NSString *unit = [entity unitOfMeasurement] ?: @"";
+    self.unitLabel.text = [unit isEqualToString:@"W"] ? HALocalizedString(@"cell.unit.watt", @"Watt symbol") : unit;
 
     // Color code binary sensors
     if ([[entity domain] isEqualToString:@"binary_sensor"]) {

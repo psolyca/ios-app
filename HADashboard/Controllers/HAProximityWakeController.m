@@ -18,7 +18,6 @@ static NSString *const kIdle = @"HADisplay.idle";
 static NSString *const kDelay = @"HADisplay.delay";
 static NSString *const kBlack = @"HADisplay.black";
 static const NSTimeInterval kDimDuration = 4;
-static const NSTimeInterval kWakeDuration = 0.35;
 
 @implementation HADisplayPreferences
 
@@ -275,8 +274,16 @@ static const NSTimeInterval kWakeDuration = 0.35;
 
     UIView *overlay = [[UIView alloc] initWithFrame:self.window.bounds];
     overlay.accessibilityIdentifier = @"panel.sleepOverlay";
-    overlay.backgroundColor = [HADisplayPreferences blackOverlay] ? [UIColor blackColor] : [UIColor clearColor];
-    overlay.alpha = animated ? 0 : 1;
+    // The hit target must never animate its alpha: during dimming it must
+    // absorb the first wake touch, even before the shade becomes visible.
+    overlay.backgroundColor = [UIColor clearColor];
+    overlay.alpha = 1;
+    UIView *shade = [[UIView alloc] initWithFrame:overlay.bounds];
+    shade.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    shade.backgroundColor = [HADisplayPreferences blackOverlay] ? [UIColor blackColor] : [UIColor clearColor];
+    shade.alpha = animated ? 0 : 1;
+    shade.userInteractionEnabled = NO;
+    [overlay addSubview:shade];
     overlay.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     // The transparent variant still absorbs the first touch, preventing accidental actions.
     overlay.userInteractionEnabled = YES;
@@ -287,10 +294,10 @@ static const NSTimeInterval kWakeDuration = 0.35;
     [self.window addSubview:overlay];
 
     void (^changes)(void) = ^{
-        overlay.alpha = 1;
+        shade.alpha = 1;
         [UIScreen mainScreen].brightness = [HADisplayPreferences idleBrightness];
     };
-    if (animated) [UIView animateWithDuration:kDimDuration delay:0 options:UIViewAnimationOptionCurveEaseIn animations:changes completion:nil];
+    if (animated) [UIView animateWithDuration:kDimDuration delay:0 options:(UIViewAnimationOptionCurveEaseIn | UIViewAnimationOptionAllowUserInteraction) animations:changes completion:nil];
     else changes();
 }
 
@@ -303,14 +310,11 @@ static const NSTimeInterval kWakeDuration = 0.35;
     [UIScreen mainScreen].brightness = self.savedBrightness;
     UIView *overlay = self.sleepOverlay;
     self.sleepOverlay = nil;
+    // The first touch was already delivered to the protective overlay.
+    // Cancel the dim transition so it cannot overwrite restored brightness.
     [overlay.layer removeAllAnimations];
-    // Keep an outgoing overlay from swallowing the next deliberate tap.
-    overlay.userInteractionEnabled = NO;
-    [UIView animateWithDuration:kWakeDuration animations:^{
-        overlay.alpha = 0;
-    } completion:^(BOOL finished) {
-        [overlay removeFromSuperview];
-    }];
+    for (UIView *shade in overlay.subviews) [shade.layer removeAllAnimations];
+    [overlay removeFromSuperview];
     if ([HADisplayPreferences mode] == HADisplayModeLegacy) [self scheduleIdleTimer];
 }
 
@@ -319,6 +323,7 @@ static const NSTimeInterval kWakeDuration = 0.35;
     self.sleeping = NO;
     [UIScreen mainScreen].brightness = self.savedBrightness;
     [self.sleepOverlay.layer removeAllAnimations];
+    for (UIView *shade in self.sleepOverlay.subviews) [shade.layer removeAllAnimations];
     [self.sleepOverlay removeFromSuperview];
     self.sleepOverlay = nil;
 }

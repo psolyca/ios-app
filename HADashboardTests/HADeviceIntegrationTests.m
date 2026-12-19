@@ -296,6 +296,18 @@
     [super tearDown];
 }
 
+- (void)testDimmingOverlayInterceptsTouchDuringAnimation {
+    [self.controller dim];
+    UIView *overlay = self.controller.sleepOverlay;
+    XCTAssertEqualWithAccuracy(overlay.alpha, 1, 0.001);
+    XCTAssertTrue(overlay.userInteractionEnabled);
+    XCTAssertEqual([overlay hitTest:CGPointMake(30, 30) withEvent:nil], overlay);
+    [[NSNotificationCenter defaultCenter] postNotificationName:HAWindowUserDidInteractNotification object:self];
+    XCTAssertFalse(self.controller.sleeping);
+    XCTAssertNil(overlay.superview);
+    XCTAssertNotNil([self.controller valueForKey:@"idleTimer"]);
+}
+
 - (void)testRemoteWakeUsesTheSameStateTransitionAsTouch {
     [self.controller dim];
     XCTAssertTrue(self.controller.sleeping);

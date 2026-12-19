@@ -9,6 +9,12 @@
 #import "HASensorEntityCell.h"
 #import "HAGraphCardCell.h"
 #import "HAGraphView.h"
+#import "HAWeatherEntityCell.h"
+#import "HAStrings.h"
+
+@interface HAWeatherEntityCell (Weather361Testing)
+- (void)renderForecast:(NSArray *)forecast entity:(HAEntity *)entity;
+@end
 
 @interface HAGraphCardCell (PowerPrecisionTesting)
 - (void)updateStatsFromPoints:(NSArray *)points;
@@ -154,6 +160,44 @@
     power.state = @"unavailable";
     [graph configureWithSection:cfg.sections.firstObject entities:@{@"sensor.power": power}];
     XCTAssertEqualObjects(view.dataPoints, history);
+}
+
+- (void)testGraphHeaderStyleAndTimeAxis {
+    HAEntity *power = [self entity:@"sensor.power" state:@"539.6" unit:@"W"];
+    HALovelaceView *v = [[HALovelaceView alloc] init];
+    v.rawCards = @[@{@"type": @"custom:ipad-graph", @"entities": @[@"sensor.power"],
+                    @"show_title": @NO, @"value_alignment": @"right", @"value_font_size": @36,
+                    @"unit_font_size": @18, @"hours_to_show": @24}];
+    HADashboardConfig *cfg = [HALovelaceParser dashboardConfigFromView:v columns:3];
+    HAGraphCardCell *graph = [[HAGraphCardCell alloc] initWithFrame:CGRectMake(0, 0, 300, 180)];
+    [graph configureWithSection:cfg.sections.firstObject entities:@{@"sensor.power": power}];
+    XCTAssertTrue([(UILabel *)[graph valueForKey:@"nameLabel"] isHidden]);
+    XCTAssertEqualWithAccuracy([(UILabel *)[graph valueForKey:@"valueLabel"] font].pointSize, 36, 0.1);
+    XCTAssertEqualWithAccuracy([(UILabel *)[graph valueForKey:@"unitLabel"] font].pointSize, 18, 0.1);
+    XCTAssertTrue([(NSLayoutConstraint *)[graph valueForKey:@"valueRight"] isActive]);
+    XCTAssertEqualObjects([(HAGraphView *)[graph valueForKey:@"graphView"] axisTimeFormat], @"HH:mm");
+    [graph prepareForReuse];
+    XCTAssertFalse([(UILabel *)[graph valueForKey:@"nameLabel"] isHidden]);
+    XCTAssertFalse([(NSLayoutConstraint *)[graph valueForKey:@"valueRight"] isActive]);
+}
+
+- (void)testHourlyWeatherLayoutAndNegativeZero {
+    HAEntity *weather = [[HAEntity alloc] initWithDictionary:@{@"entity_id": @"weather.test", @"state": @"cloudy", @"attributes": @{@"temperature": @(-0.3), @"temperature_unit": @"°C"}}];
+    HALovelaceView *v = [[HALovelaceView alloc] init];
+    v.rawCards = @[@{@"type": @"weather-forecast", @"entity": @"weather.test", @"show_forecast": @NO,
+                    @"forecast_type": @"hourly", @"forecast_layout": @"horizontal",
+                    @"forecast_slots": @3, @"time_zone": @"Europe/Moscow"}];
+    HADashboardConfig *cfg = [HALovelaceParser dashboardConfigFromView:v columns:3];
+    HAWeatherEntityCell *cell = [[HAWeatherEntityCell alloc] initWithFrame:CGRectMake(0, 0, 300, 200)];
+    [cell configureWithEntity:weather configItem:cfg.items.firstObject];
+    XCTAssertEqualObjects([(UILabel *)[cell valueForKey:@"tempLabel"] text], @"0°C");
+    [cell renderForecast:@[@{@"datetime": @"2026-12-19T15:00:00+03:00", @"temperature": @(-0.3), @"condition": @"cloudy"}] entity:weather];
+    UIView *container = [cell valueForKey:@"forecastContainer"];
+    UIStackView *strip = (UIStackView *)container.subviews.firstObject;
+    XCTAssertEqual(strip.axis, UILayoutConstraintAxisHorizontal);
+    UIStackView *slot = (UIStackView *)strip.arrangedSubviews.firstObject;
+    XCTAssertEqualObjects([(UILabel *)slot.arrangedSubviews.firstObject text], @"15:00");
+    XCTAssertEqualObjects([(UILabel *)slot.arrangedSubviews.lastObject text], @"0°C");
 }
 
 - (void)testMalformedTable {

@@ -1083,3 +1083,17 @@
 "intercom.audio_unavailable" = "Two-way audio is not configured";
 "intercom.action_failed" = "Action could not be confirmed";
 "intercom.action_sent" = "Open request sent";
+
+"cell.graph.min" = "Min";
+"cell.graph.avg" = "Avg";
+"cell.graph.max" = "Max";
+"cell.unit.watt" = "W";
+"cell.weather.humidity" = "Humidity";
+"cell.weather.wind" = "Wind";
+"cell.weather.pressure" = "Pressure";
+"cell.weather.visibility" = "Visibility";
+"cell.weather.uv" = "UV";
+"cell.weather.precipitation" = "Precipitation";
+"cell.weather.dew" = "Dew point";
+"cell.weather.cloud" = "Cloud cover";
+"cell.weather.forecast_unavailable" = "Forecast unavailable";

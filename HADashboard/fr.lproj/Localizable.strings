@@ -1055,3 +1055,17 @@
 "intercom.audio_unavailable" = "Audio bidirectionnel non configuré";
 "intercom.action_failed" = "Action non confirmée";
 "intercom.action_sent" = "Demande d’ouverture envoyée";
+
+"cell.graph.min" = "Min";
+"cell.graph.avg" = "Moy";
+"cell.graph.max" = "Max";
+"cell.unit.watt" = "W";
+"cell.weather.humidity" = "Humidité";
+"cell.weather.wind" = "Vent";
+"cell.weather.pressure" = "Pression";
+"cell.weather.visibility" = "Visibilité";
+"cell.weather.uv" = "UV";
+"cell.weather.precipitation" = "Précipitations";
+"cell.weather.dew" = "Point de rosée";
+"cell.weather.cloud" = "Nébulosité";
+"cell.weather.forecast_unavailable" = "Prévisions indisponibles";

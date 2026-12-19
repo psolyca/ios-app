@@ -1230,6 +1230,10 @@ static NSMutableSet<NSString *> *_HAUnsupportedCardLoggedTypes = nil;
         NSMutableDictionary *graphProps = [NSMutableDictionary dictionary];
         if ([card[@"decimals"] isKindOfClass:[NSNumber class]]) graphProps[@"decimals"] = card[@"decimals"];
         if ([card[@"time_zone"] isKindOfClass:[NSString class]]) graphProps[@"time_zone"] = card[@"time_zone"];
+        for (NSString *key in @[@"show_title", @"value_font_size", @"unit_font_size"]) {
+            if ([card[key] isKindOfClass:[NSNumber class]]) graphProps[key] = card[key];
+        }
+        if ([card[@"value_alignment"] isKindOfClass:[NSString class]]) graphProps[@"value_alignment"] = card[@"value_alignment"];
         if ([card[@"show"] isKindOfClass:[NSDictionary class]]) {
             graphProps[@"show"] = card[@"show"];
         }
@@ -1282,6 +1286,10 @@ static NSMutableSet<NSString *> *_HAUnsupportedCardLoggedTypes = nil;
         NSMutableDictionary *graphProps = [NSMutableDictionary dictionary];
         if ([card[@"decimals"] isKindOfClass:[NSNumber class]]) graphProps[@"decimals"] = card[@"decimals"];
         if ([card[@"time_zone"] isKindOfClass:[NSString class]]) graphProps[@"time_zone"] = card[@"time_zone"];
+        for (NSString *key in @[@"show_title", @"value_font_size", @"unit_font_size"]) {
+            if ([card[key] isKindOfClass:[NSNumber class]]) graphProps[key] = card[key];
+        }
+        if ([card[@"value_alignment"] isKindOfClass:[NSString class]]) graphProps[@"value_alignment"] = card[@"value_alignment"];
         // hours_to_show determines the time window (default 24)
         NSNumber *hours = card[@"hours_to_show"];
         if ([hours isKindOfClass:[NSNumber class]]) {
@@ -1632,6 +1640,13 @@ static NSMutableSet<NSString *> *_HAUnsupportedCardLoggedTypes = nil;
                 if ([card[@"forecast_slots"] isKindOfClass:[NSNumber class]]) props[@"forecast_slots"] = card[@"forecast_slots"];
                 if ([card[@"secondary_info_attribute"] isKindOfClass:[NSString class]]) props[@"secondary_info_attribute"] = card[@"secondary_info_attribute"];
                 if ([card[@"round_temperature"] isKindOfClass:[NSNumber class]]) props[@"round_temperature"] = card[@"round_temperature"];
+                for (NSString *key in @[@"forecast_entity", @"forecast_layout", @"time_zone"]) {
+                    if ([card[key] isKindOfClass:[NSString class]]) props[key] = card[key];
+                }
+                for (NSString *key in @[@"temperature_font_size", @"forecast_icon_size", @"forecast_font_size"]) {
+                    if ([card[key] isKindOfClass:[NSNumber class]]) props[key] = card[key];
+                }
+                if ([card[@"detail_attributes"] isKindOfClass:[NSArray class]]) props[@"detail_attributes"] = card[@"detail_attributes"];
             }
 
             // Calendar card: extract initial_view configuration
