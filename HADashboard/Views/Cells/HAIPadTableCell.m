@@ -5,7 +5,7 @@
 #import "HATheme.h"
 #import "HAEntity.h"
 
-static CGFloat Size(NSDictionary *a, NSString *key, CGFloat low, CGFloat high) {
+static CGFloat HAIPadTableClampedSize(NSDictionary *a, NSString *key, CGFloat low, CGFloat high) {
     return MAX(low, MIN(high, [a[key] doubleValue]));
 }
 static BOOL HasSecondary(NSDictionary *row) {
@@ -13,8 +13,8 @@ static BOOL HasSecondary(NSDictionary *row) {
     return NO;
 }
 static CGFloat RowHeight(NSDictionary *row, NSDictionary *a) {
-    CGFloat value = Size(a, @"value_font_size", 12, 48);
-    return MAX(Size(a, @"icon_size", 16, 48) + 10, value + (HasSecondary(row) ? MAX(20, value * .75) : 0) + 14);
+    CGFloat value = HAIPadTableClampedSize(a, @"value_font_size", 12, 48);
+    return MAX(HAIPadTableClampedSize(a, @"icon_size", 16, 48) + 10, value + (HasSecondary(row) ? MAX(20, value * .75) : 0) + 14);
 }
 static UIColor *Color(NSString *value, UIColor *fallback) {
     return value.length ? ([HATheme colorFromStringOrNil:value] ?: fallback) : fallback;
@@ -100,7 +100,7 @@ static UIColor *Color(NSString *value, UIColor *fallback) {
         [self label:t[@"title"] frame:CGRectMake(pad,y,width-2*pad,24) size:17 color:[HATheme primaryTextColor] align:NSTextAlignmentLeft];
         y += 28;
     }
-    CGFloat iconSize = Size(a, @"icon_size", 16, 48);
+    CGFloat iconSize = HAIPadTableClampedSize(a, @"icon_size", 16, 48);
     BOOL names = [a[@"show_resource_names"] boolValue];
     CGFloat leading = MIN(width * .29, names ? 120 : MAX(52, iconSize + 12));
     CGFloat column = (width - 2*pad - leading) / headers.count;
@@ -108,8 +108,8 @@ static UIColor *Color(NSString *value, UIColor *fallback) {
     for (NSUInteger i=0; i<headers.count; i++) [self label:headers[i] frame:CGRectMake(pad+leading+i*column+3,y,column-6,28) size:17 color:muted align:NSTextAlignmentCenter];
     y += 30;
     CGFloat dividerStart = y - 28;
-    CGFloat valueSize = Size(a, @"value_font_size", 12, 48);
-    CGFloat unitSize = Size(a, @"unit_font_size", 7, valueSize);
+    CGFloat valueSize = HAIPadTableClampedSize(a, @"value_font_size", 12, 48);
+    CGFloat unitSize = HAIPadTableClampedSize(a, @"unit_font_size", 7, valueSize);
     for (NSDictionary *row in rows) {
         CGFloat h = RowHeight(row, a);
         if ([a[@"horizontal_dividers"] boolValue]) [self line:CGRectMake(pad,y,width-2*pad,1)];
