@@ -6,6 +6,7 @@
 #import "HAHistoryManager.h"
 #import "HAEntityDisplayHelper.h"
 #import "HAIconMapper.h"
+#import "HADateUtils.h"
 #import <objc/runtime.h>
 
 /// Default color palette for multi-entity graphs (matches HA web ordering)
@@ -34,6 +35,10 @@ static NSArray<UIColor *> *sColorPalette;
 @property (nonatomic, copy) NSArray<NSDictionary *> *graphEntities; // Array of @{@"entityId", @"color", @"label"}
 // State timeline support: YES when all entities are state-based (binary_sensor, switch, etc.)
 @property (nonatomic, assign) BOOL isTimelineMode;
+// History stays immutable; one latest real state is displayed on top of it.
+@property (nonatomic, copy) NSArray<NSDictionary *> *singleHistoryPoints;
+@property (nonatomic, copy) NSDictionary *latestSinglePoint;
+@property (nonatomic, copy) NSString *singleHistoryEntityId;
 @end
 
 @implementation HAGraphCardCell
@@ -114,6 +119,7 @@ static NSArray<UIColor *> *sColorPalette;
     self.graphView = [[HAGraphView alloc] init];
     self.graphView.translatesAutoresizingMaskIntoConstraints = NO;
     self.graphView.showAxisLabels = YES;
+    self.graphView.plotRightInset = 22.0;
     [self.contentView addSubview:self.graphView];
 
     // Stats label (below graph: Min / Avg / Max)
@@ -204,6 +210,10 @@ static NSArray<UIColor *> *sColorPalette;
     self.hoursToShow = 0;
     self.graphView.displayDecimals = nil;
     self.graphView.displayUnit = nil;
+    self.graphView.displayTimeZone = nil;
+    self.singleHistoryPoints = nil;
+    self.latestSinglePoint = nil;
+    self.singleHistoryEntityId = nil;
 
     // Reset icon layout
     NSLayoutConstraint *toIcon = objc_getAssociatedObject(self, "nameLeadingToIcon");
@@ -229,6 +239,9 @@ static NSArray<UIColor *> *sColorPalette;
     self.currentEntityId = entity.entityId;
     self.graphView.displayDecimals = item.customProperties[@"decimals"];
     self.graphView.displayUnit = entity.unitOfMeasurement;
+    id zone = item.customProperties[@"time_zone"];
+    self.graphView.displayTimeZone = [zone isKindOfClass:[NSString class]] ? [NSTimeZone timeZoneWithName:zone] : nil;
+    self.graphEntities = nil;
 
     self.nameLabel.text = [HAEntityDisplayHelper displayNameForEntity:entity configItem:item nameOverride:nil];
 
@@ -255,6 +268,7 @@ static NSArray<UIColor *> *sColorPalette;
         [self applyDefaultColorForUnit:unit];
     }
 
+    [self updateSingleLivePoint:self.isTimelineMode ? nil : entity];
     // Defer history fetch until cell is visible (beginLoading)
     self.needsHistoryLoad = YES;
 }
@@ -264,6 +278,8 @@ static NSArray<UIColor *> *sColorPalette;
 
     NSDictionary *props = section.customProperties;
     self.graphView.displayDecimals = props[@"decimals"];
+    id zone = props[@"time_zone"];
+    self.graphView.displayTimeZone = [zone isKindOfClass:[NSString class]] ? [NSTimeZone timeZoneWithName:zone] : nil;
     NSArray *entityConfigs = props[@"entityConfigs"];
 
     // Parse display config: which entities show graph, which show state only
@@ -443,8 +459,45 @@ static NSArray<UIColor *> *sColorPalette;
         }
     }
 
+    [self updateSingleLivePoint:(!self.isTimelineMode && graphEntityIds.count == 1) ? primary : nil];
     // Defer history fetch until cell is visible (beginLoading)
     self.needsHistoryLoad = YES;
+}
+
+#pragma mark - Single-series live point
+
+- (void)updateSingleLivePoint:(HAEntity *)entity {
+    if (!entity || ![self.singleHistoryEntityId isEqualToString:entity.entityId]) {
+        self.singleHistoryEntityId = entity.entityId;
+        self.singleHistoryPoints = nil;
+        self.latestSinglePoint = nil;
+    }
+    if (!entity) return;
+    double value = entity.state.doubleValue;
+    NSDate *date = [HADateUtils dateFromISO8601String:entity.lastChanged] ?: [HADateUtils dateFromISO8601String:entity.lastUpdated];
+    NSDictionary *point = nil;
+    if (date && [HAEntityDisplayHelper isNumericString:entity.state] && isfinite(value)) {
+        point = @{@"timestamp": @([date timeIntervalSince1970]), @"value": @(value)};
+    }
+    // Out-of-order or unavailable states must not masquerade as new history.
+    if (point && self.latestSinglePoint && [point[@"timestamp"] doubleValue] < [self.latestSinglePoint[@"timestamp"] doubleValue]) return;
+    if (point == self.latestSinglePoint || [point isEqual:self.latestSinglePoint]) return;
+    self.latestSinglePoint = point;
+    [self renderSingleHistoryWithLivePoint];
+}
+
+- (void)renderSingleHistoryWithLivePoint {
+    if (self.singleHistoryPoints.count == 0) return;
+    NSMutableArray *points = [self.singleHistoryPoints mutableCopy];
+    NSDictionary *live = self.latestSinglePoint;
+    if (live) {
+        NSTimeInterval lastTime = [points.lastObject[@"timestamp"] doubleValue];
+        NSTimeInterval liveTime = [live[@"timestamp"] doubleValue];
+        if (liveTime > lastTime) [points addObject:live];
+        else if (liveTime == lastTime) [points replaceObjectAtIndex:points.count - 1 withObject:live];
+    }
+    if (![self.graphView.dataPoints isEqualToArray:points]) self.graphView.dataPoints = points;
+    [self updateStatsFromPoints:points];
 }
 
 #pragma mark - Display Formatting
@@ -561,8 +614,9 @@ static NSArray<UIColor *> *sColorPalette;
         __strong typeof(weakSelf) strongSelf = weakSelf;
         if (!strongSelf || strongSelf.historyGeneration != generation || ![strongSelf.currentEntityId isEqualToString:capturedEntityId]) return;
         if (points.count > 0) {
-            strongSelf.graphView.dataPoints = points;
-            [strongSelf updateStatsFromPoints:points];
+            strongSelf.singleHistoryEntityId = capturedEntityId;
+            strongSelf.singleHistoryPoints = points;
+            [strongSelf renderSingleHistoryWithLivePoint];
         }
     }];
 }

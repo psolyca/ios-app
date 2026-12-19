@@ -50,6 +50,11 @@
 /// Unit of a single-series card, used only for value formatting.
 @property (nonatomic, copy) NSString *displayUnit;
 
+/// Optional right-side plot breathing room (points), independent of axis labels.
+@property (nonatomic, assign) CGFloat plotRightInset;
+/// Card-specific time zone for axis and inspection labels, nil uses system time.
+@property (nonatomic, strong) NSTimeZone *displayTimeZone;
+
 /// Delegate for inspection events.
 @property (nonatomic, weak) id<HAGraphViewDelegate> delegate;
 

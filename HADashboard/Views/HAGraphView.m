@@ -225,10 +225,11 @@ static NSDateFormatter *sCachedTimeFmt(void) {
 }
 
 - (CGFloat)graphAreaRightPadding {
-    if (!self.showAxisLabels) return 0.0;
+    CGFloat inset = MAX(0.0, MIN(self.plotRightInset, self.bounds.size.width * 0.15));
+    if (!self.showAxisLabels) return inset;
     // Additional groups get right axes (35px per group)
     NSUInteger additionalGroups = (self.axisGroups.count > 1) ? (self.axisGroups.count - 1) : 0;
-    return additionalGroups * 35.0;
+    return inset + additionalGroups * 35.0;
 }
 
 - (CGFloat)graphAreaBottomPadding {
@@ -1155,6 +1156,7 @@ static NSDateFormatter *sCachedTimeFmt(void) {
 
     // Choose time format based on total range
     NSDateFormatter *timeFmt = sCachedTimeFmt();
+    timeFmt.timeZone = self.displayTimeZone ?: [NSTimeZone localTimeZone];
     if (timeRange > 604800) {
         // > 7 days
         timeFmt.dateFormat = @"d/M HH:mm";
@@ -1363,6 +1365,7 @@ static NSDateFormatter *sCachedTimeFmt(void) {
 
         // Format time
         NSDateFormatter *timeFmt = sCachedTimeFmt();
+        timeFmt.timeZone = self.displayTimeZone ?: [NSTimeZone localTimeZone];
         NSTimeInterval totalRange = self.currentMaxTime - self.currentMinTime;
         if (totalRange < 86400) {
             timeFmt.dateFormat = @"HH:mm:ss";
@@ -1578,6 +1581,7 @@ static NSDateFormatter *sCachedTimeFmt(void) {
             }
 
             NSDateFormatter *timeFmt = sCachedTimeFmt();
+    timeFmt.timeZone = self.displayTimeZone ?: [NSTimeZone localTimeZone];
             timeFmt.dateFormat = (self.currentMaxTime - self.currentMinTime < 86400) ? @"HH:mm:ss" : @"MMM d, HH:mm";
             self.tooltipTimeLabel.text = [timeFmt stringFromDate:[NSDate dateWithTimeIntervalSince1970:timestamp]];
             self.tooltipView.hidden = NO;

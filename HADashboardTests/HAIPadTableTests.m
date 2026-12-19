@@ -12,6 +12,7 @@
 
 @interface HAGraphCardCell (PowerPrecisionTesting)
 - (void)updateStatsFromPoints:(NSArray *)points;
+- (void)renderSingleHistoryWithLivePoint;
 @end
 
 @interface HAIPadTableTests : XCTestCase
@@ -117,6 +118,42 @@
     HADashboardConfig *cfg = [HALovelaceParser dashboardConfigFromView:v columns:3];
     XCTAssertEqualObjects(cfg.sections.firstObject.customProperties[@"decimals"], @0);
     XCTAssertEqualObjects(cfg.items.lastObject.customProperties[@"decimals"], @0);
+}
+
+- (void)testSingleGraphLivePointPreservesHistoryAndRejectsStaleState {
+    HAEntity *power = [self entity:@"sensor.power" state:@"539.599975585938" unit:@"W"];
+    power.lastChanged = @"2026-12-19T11:30:00+00:00";
+    HALovelaceView *v = [[HALovelaceView alloc] init];
+    v.rawCards = @[@{@"type": @"custom:ipad-graph", @"title": @"Power", @"entities": @[@"sensor.power"],
+                    @"time_zone": @"Europe/Moscow", @"show": @{@"extrema": @YES, @"average": @YES}}];
+    HADashboardConfig *cfg = [HALovelaceParser dashboardConfigFromView:v columns:3];
+    HAGraphCardCell *graph = [[HAGraphCardCell alloc] initWithFrame:CGRectMake(0, 0, 300, 180)];
+    [graph configureWithSection:cfg.sections.firstObject entities:@{@"sensor.power": power}];
+    HAGraphView *view = [graph valueForKey:@"graphView"];
+    XCTAssertEqualObjects(view.displayTimeZone.name, @"Europe/Moscow");
+    XCTAssertGreaterThan(view.plotRightInset, 0);
+    NSDictionary *live = [graph valueForKey:@"latestSinglePoint"];
+    XCTAssertNotNil(live);
+    double liveTime = [live[@"timestamp"] doubleValue];
+    NSArray *history = @[@{@"value": @300, @"timestamp": @(liveTime - 300)},
+                         @{@"value": @2400, @"timestamp": @(liveTime - 60)}];
+    [graph setValue:history forKey:@"singleHistoryPoints"];
+    [graph renderSingleHistoryWithLivePoint];
+    XCTAssertEqual(view.dataPoints.count, 3u);
+    XCTAssertEqualWithAccuracy([view.dataPoints.lastObject[@"value"] doubleValue], 539.599975585938, .000001);
+    XCTAssertEqual(history.count, 2u);
+    power.state = @"600.2";
+    power.lastChanged = @"2026-12-19T11:30:25+00:00";
+    [graph configureWithSection:cfg.sections.firstObject entities:@{@"sensor.power": power}];
+    XCTAssertEqual(view.dataPoints.count, 3u);
+    XCTAssertEqualWithAccuracy([view.dataPoints.lastObject[@"value"] doubleValue], 600.2, .000001);
+    power.state = @"800";
+    power.lastChanged = @"2026-12-19T11:29:00+00:00";
+    [graph configureWithSection:cfg.sections.firstObject entities:@{@"sensor.power": power}];
+    XCTAssertEqualWithAccuracy([view.dataPoints.lastObject[@"value"] doubleValue], 600.2, .000001);
+    power.state = @"unavailable";
+    [graph configureWithSection:cfg.sections.firstObject entities:@{@"sensor.power": power}];
+    XCTAssertEqualObjects(view.dataPoints, history);
 }
 
 - (void)testMalformedTable {

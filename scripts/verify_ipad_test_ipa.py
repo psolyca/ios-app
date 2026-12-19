@@ -17,7 +17,7 @@ def verify(path):
         root = name.rsplit("/", 1)[0]
         info = plistlib.loads(archive.read(name))
         assert info["CFBundleIdentifier"] == BUNDLE
-        assert info["CFBundleVersion"] == "359"
+        assert info["CFBundleVersion"] == "360"
         assert info["MinimumOSVersion"] == "9.0"
         assert root + "/embedded.mobileprovision" not in archive.namelist()
         binary = archive.read(root + "/" + info["CFBundleExecutable"])
@@ -53,7 +53,7 @@ def verify(path):
         # CodeDirectory flags: ad-hoc, not a borrowed developer signature.
         assert 0 in slots
         assert struct.unpack_from(">I", slots[0][1], 4)[0] & 2
-        print("Verified: Build 359, arm64, iOS 9.0+, ad-hoc, isolated XML application-identifier only.")
+        print("Verified: Build 360, arm64, iOS 9.0+, ad-hoc, isolated XML application-identifier only.")
 
 if __name__ == "__main__":
     verify(sys.argv[1])
